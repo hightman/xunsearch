@@ -16,7 +16,7 @@ sysconf_DATA = etc/py.xdb
 customdir = ${sysconfdir}
 custom_DATA = etc/dict_user.txt etc/stopwords.txt
 
-EXTRA_DIST = README.md README.arch VERSION.inc notify-sh $(sysconf_DATA) $(custom_DATA)
+EXTRA_DIST = README.md README.arch PROTOCOL.md VERSION.inc notify-sh $(sysconf_DATA) $(custom_DATA)
 
 py_xdb_DEPS =
 version_DEPS =
