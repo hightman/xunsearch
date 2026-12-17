@@ -19,7 +19,7 @@ require_once dirname(__FILE__) . '/XSDataSource.class.php';
 
 // check arguments
 //ini_set('memory_limit', '1024M');
-XSUtil::parseOpt(array('p', 'c', 'd', 'project', 'charset', 'db', 'source', 'file', 'sql', 'csv-delimiter', 'add-synonym', 'del-synonym'));
+XSUtil::parseOpt(array('p', 'c', 'd', 'project', 'charset', 'db', 'source', 'file', 'sql', 'sql-key', 'csv-delimiter', 'add-synonym', 'del-synonym'));
 $project = XSUtil::getOpt('p', 'project', true);
 
 // magick output charset
@@ -27,7 +27,7 @@ $charset = XSUtil::getOpt('c', 'charset');
 XSUtil::setCharset($charset);
 
 // long options
-$params = array('source', 'file', 'sql', 'rebuild', 'clean', 'flush', 'flush-log', 'info', 'csv-delimiter', 'filter');
+$params = array('source', 'file', 'sql', 'sql-key', 'rebuild', 'clean', 'flush', 'flush-log', 'info', 'csv-delimiter', 'filter');
 $params[] = 'add-synonym';
 $params[] = 'del-synonym';
 $params[] = 'stop-rebuild';
@@ -74,6 +74,10 @@ Indexer - 索引批量管理、导入工具 ($version)
     --sql=<sql>  当数据源为 sql 类型时指定 sql 搜索语句，默认情况下，
                  如果在 --source 包含 table 则载入该表数据。
                  警告：请勿在 SQL 语句中包含 `` 反引号，这在 SHELL 中有特殊函义可能会出错
+    --sql-key=<field>
+                 当数据源为 sql 类型时按该字段翻页读取，代替默认的 LIMIT/OFFSET 翻页，
+                 数据量很大（百万级以上）时可避免越导越慢。要求该字段是结果中唯一、非空、
+                 有索引的整数列（通常是自增主键），且 SQL 语句不含 ORDER BY 和 OFFSET。
     --filter <name|path>
                  指定数据过滤器，可为内置的 debug 或自定义的过滤器文件路径(不包含 .php)
                  过滤器必须实现接口 XSDataFilter
@@ -241,7 +245,11 @@ try {
 		if (!empty($source)) {
 			echo "初始化数据源 ... $source \n";
 			$total = $total_ok = $total_failed = 0;
-			$src = XSDataSource::instance($source, strpos($source, ':') ? $sql : $file);
+			if (strpos($source, ':')) {
+				$src = XSDataSource::instance($source, empty($sql_key) ? $sql : array('sql' => $sql, 'key' => $sql_key));
+			} else {
+				$src = XSDataSource::instance($source, $file);
+			}
 			$dcs = $src->getCharset();
 			if ($dcs === false) {
 				$dcs = $charset === null ? 'UTF-8' : $charset;

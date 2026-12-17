@@ -130,6 +130,7 @@ class XSDatabaseDataSource extends XSDataSource
 
 	private $sql, $offset, $limit;
 	private $db; /* @var $db XSDatabase */
+	private $key, $lastKey;
 
 	/**
 	 * 返回数据库输出字符集
@@ -180,8 +181,19 @@ class XSDatabaseDataSource extends XSDataSource
 		$this->db->connect($param);
 
 		// set SQL & parse limit/offset
+		// arg 可以是 SQL 字符串, 也可以是 array('sql' => ..., 'key' => 按其翻页的整数键字段名)
 		$this->limit = $this->offset = 0;
+		$this->key = $this->lastKey = null;
 		$sql = $this->arg;
+		if (is_array($sql)) {
+			if (isset($sql['key']) && $sql['key'] !== '') {
+				if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $sql['key'])) {
+					throw new XSException('Invalid key field name for paging: ' . $sql['key']);
+				}
+				$this->key = $sql['key'];
+			}
+			$sql = isset($sql['sql']) ? $sql['sql'] : '';
+		}
 		if (empty($sql)) {
 			if (!isset($param['table'])) {
 				throw new XSException('Not specified any query SQL or db table');
@@ -201,7 +213,18 @@ class XSDatabaseDataSource extends XSDataSource
 		}
 
 		$this->sql = $sql;
-		if ($this->limit == 0) {
+		if ($this->key !== null) {
+			// 按键翻页: 不需要事先 COUNT, 取到空批次为止; SQL 自带的 LIMIT 仍作为总条数上限
+			if ($this->offset != 0) {
+				throw new XSException('OFFSET is not supported when paging by key field');
+			}
+			if (preg_match('/\sorder\s+by\s/i', $sql)) {
+				throw new XSException('ORDER BY is not allowed in SQL when paging by key field');
+			}
+			if ($this->limit == 0) {
+				$this->limit = PHP_INT_MAX;
+			}
+		} elseif ($this->limit == 0) {
 			$sql = preg_replace('/SELECT\s+.+?\sFROM\s/is', 'SELECT COUNT(*) AS count FROM ', $sql);
 			$res = $this->db->query1($sql);
 			$this->limit = $res['count'] - $this->offset;
@@ -222,10 +245,46 @@ class XSDatabaseDataSource extends XSDataSource
 		if ($this->limit <= 0) {
 			return false;
 		}
+		if ($this->key !== null) {
+			return $this->getDataListByKey();
+		}
 		$sql = $this->sql . ' LIMIT ' . min(self::PLIMIT, $this->limit) . ' OFFSET ' . $this->offset;
 		$this->limit -= self::PLIMIT;
 		$this->offset += self::PLIMIT;
 		return $this->db->query($sql);
+	}
+
+	/**
+	 * 按键字段翻页返回一批数据
+	 * OFFSET 翻页每次都要扫过前面所有行, 数据量大时越翻越慢; 这里改为每批只取键值大于上一批最大值的行,
+	 * 要求键字段是结果集中唯一且非空的整数列 (通常是自增主键), 并且有索引。
+	 * @return 结果数组, 没有更多数据时返回 false
+	 */
+	private function getDataListByKey()
+	{
+		$num = min(self::PLIMIT, $this->limit);
+		$sql = 'SELECT * FROM (' . $this->sql . ') xs_src';
+		if ($this->lastKey !== null) {
+			$sql .= ' WHERE xs_src.' . $this->key . ' > ' . $this->lastKey;
+		}
+		$sql .= ' ORDER BY xs_src.' . $this->key . ' ASC LIMIT ' . $num;
+		$rows = $this->db->query($sql);
+		if (!is_array($rows) || count($rows) === 0) {
+			$this->limit = 0;
+			return false;
+		}
+		$last = $rows[count($rows) - 1];
+		if (!isset($last[$this->key])) {
+			throw new XSException('Key field `' . $this->key . '\' not found (or is NULL) in the result of SQL');
+		}
+		$last = (string) $last[$this->key];
+		if (!preg_match('/^-?[0-9]+$/', $last)) {
+			throw new XSException('Key field `' . $this->key . '\' for paging must be an integer, got: ' . $last);
+		}
+		$this->lastKey = $last;
+		// 不足一批说明已经取完, 省掉最后一次空查询
+		$this->limit = count($rows) < $num ? 0 : $this->limit - count($rows);
+		return $rows;
 	}
 
 	/**
@@ -604,6 +663,14 @@ class XSDatabaseMySQLI extends XSDatabase
 	 */
 	public function setUtf8()
 	{
+		// 优先使用 utf8mb4, 否则 4 字节字符 (emoji、部分生僻字) 会被截断或变成问号; 很旧的服务端不支持时退回 utf8
+		try {
+			if ($this->obj->set_charset('utf8mb4')) {
+				return true;
+			}
+		} catch (mysqli_sql_exception $e) {
+			// fall back to utf8
+		}
 		try {
 			return (bool) $this->obj->set_charset('utf8');
 		} catch (mysqli_sql_exception $e) {
@@ -771,8 +838,15 @@ class XSDatabasePDO_MySQL extends XSDatabasePDO
 	 */
 	public function setUtf8()
 	{
-		// BUGFIXED: 此处应为不带引号的 utf8
-		return $this->obj->prepare("SET NAMES utf8")->execute();
+		// 优先使用 utf8mb4 (支持 4 字节字符), 服务端不支持时退回 utf8; 字符集名不带引号
+		try {
+			if ($this->obj->exec('SET NAMES utf8mb4') !== false) {
+				return true;
+			}
+		} catch (PDOException $e) {
+			// fall back to utf8
+		}
+		return $this->obj->exec('SET NAMES utf8') !== false;
 	}
 }
 
