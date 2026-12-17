@@ -352,7 +352,7 @@ static int header_read(struct xs_import_hdr *hdr)
  */
 static int doc_fetch()
 {
-	int rc, size, lsize;
+	int rc, size, lsize, bufsize;
 	char prefix[3], *buf, *term;
 	Xapian::Document doc;
 	XS_CMD cmd;
@@ -413,6 +413,8 @@ static int doc_fetch()
 	}
 
 	// set rc & size, used for: doc_end label
+	// NOTE: size is reused as buffer size of doc below, keep the read size of this command in bufsize
+	bufsize = size;
 	rc = total < num_skip ? FETCH_SKIP : FETCH_DIRTY;
 	size = lsize = 0;
 	buf = NULL;
@@ -426,9 +428,9 @@ static int doc_fetch()
 			log_info("~skip to add/del synonyms (TERM:%.*s, SKIP_LEFT:%d)",
 					cmd.blen, term + 1, num_skip - total - 1);
 		} else {
-			if (size < (cmd.blen + cmd.blen1)) {
+			if (bufsize < (int) (cmd.blen + cmd.blen1)) {
 				log_error("invalid synonyms command size (SIZE:%d, BLEN:%d, BLEN1:%d)",
-						size, cmd.blen, cmd.blen1);
+						bufsize, cmd.blen, cmd.blen1);
 				rc = FETCH_ABORT;
 				goto doc_end;
 			}
