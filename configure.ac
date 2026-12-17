@@ -5,7 +5,7 @@
 #
 
 AC_PREREQ([2.71])
-AC_INIT([xunsearch],[1.5.0],[http://www.xunsearch.com/bugs])
+AC_INIT([xunsearch],[1.5.1],[http://www.xunsearch.com/bugs])
 
 # for automake
 AM_INIT_AUTOMAKE
