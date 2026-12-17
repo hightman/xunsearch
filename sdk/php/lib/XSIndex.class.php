@@ -41,7 +41,8 @@ class XSIndex extends XSServer
 	 * 执行服务端指令并获取返回值
 	 * 重写此方法是为了同步到额外增加的多个索引服务端
 	 */
-	public function execCommand($cmd, $res_arg = XS_CMD_NONE, $res_cmd = XS_CMD_OK)
+	#[\Override]
+	public function execCommand(XSCommand|array|int $cmd, int $res_arg = XS_CMD_NONE, int $res_cmd = XS_CMD_OK): XSCommand|true
 	{
 		$res = parent::execCommand($cmd, $res_arg, $res_cmd);
 		foreach (self::$_adds as $srv) {
@@ -501,7 +502,8 @@ class XSIndex extends XSServer
 	/**
 	 * 关闭索引服务端连接
 	 */
-	public function close($ioerr = false)
+	#[\Override]
+	public function close(bool $ioerr = false): void
 	{
 		$this->closeBuffer();
 		parent::close($ioerr);

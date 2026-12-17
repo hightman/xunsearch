@@ -10,8 +10,8 @@
 require_once '@xs_lib_file@';
 
 // Prefix Query is: term (by jQuery-ui)
-$q = isset($_GET['term']) ? trim($_GET['term']) : '';
-$q = get_magic_quotes_gpc() ? stripslashes($q) : $q;
+$q = (isset($_GET['term']) && is_string($_GET['term'])) ? trim($_GET['term']) : '';
+// magic_quotes_gpc 已在 PHP 5.4 移除，get_magic_quotes_gpc() 已在 PHP 8.0 移除
 $terms = array();
 if (!empty($q) && strpos($q, ':') === false) {
 	try {

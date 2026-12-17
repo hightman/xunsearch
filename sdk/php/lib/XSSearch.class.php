@@ -36,6 +36,11 @@ class XSSearch extends XSServer
 	const PAGE_SIZE = 10;
 	const LOG_DB = 'log_db';
 
+	/**
+	 * 项目配置 server.persistent = yes 时, 长连接在服务端的空闲保留秒数
+	 */
+	public const int PERSISTENT_IDLE = 30;
+
 	private $_defaultOp = XS_CMD_QUERY_OP_AND;
 	private $_prefix, $_fieldSet, $_resetScheme = false;
 	private $_query, $_terms, $_count;
@@ -52,12 +57,90 @@ class XSSearch extends XSServer
 	 * @param string $conn
 	 * @see XSServer::open
 	 */
-	public function open($conn)
+	#[\Override]
+	public function open(int|string $conn): void
 	{
 		parent::open($conn);
 		$this->_prefix = array();
 		$this->_fieldSet = false;
 		$this->_lastCount = false;
+	}
+
+	/**
+	 * 长连接在服务端的空闲保留秒数, 取自项目配置 server.persistent
+	 * 可设为 yes/true/on (即 {@link PERSISTENT_IDLE} 秒) 或具体秒数, 不设或为 0 则不使用长连接
+	 */
+	#[\Override]
+	protected function persistentIdle(): int
+	{
+		if (!$this->xs instanceof XS) {
+			return 0;
+		}
+		$value = strtolower(trim((string) ($this->xs->getConfig()['server.persistent'] ?? '')));
+		return match (true) {
+			in_array($value, ['yes', 'true', 'on'], true) => self::PERSISTENT_IDLE,
+			ctype_digit($value) => clamp((int) $value, 0, 0xffff),
+			default => 0,
+		};
+	}
+
+	/**
+	 * 连接后的握手
+	 * 长连接可能是本进程上个请求留下的, 这里一次往返完成: 调整空闲超时、切换项目、进入检索任务,
+	 * 并逐个核对应答. 任何一个不符都说明连接状态不可信, 抛出异常后由 {@link XSServer::open} 改用普通连接.
+	 *
+	 * 服务端行为 (实测 1.4.17):
+	 * - 默认空闲 5 秒即断开, 所以要先用 XS_CMD_TIMEOUT 调大
+	 * - 检索任务进行中 XS_CMD_USE 会返回 XS_CMD_ERR_WRONGPLACE, 借此识别"上个请求没正常结束"的连接
+	 * - 立刻用 XS_CMD_SEARCH_DB_TOTAL 进入检索任务, 保证之后的排序/过滤等静默指令都在任务内执行,
+	 *   随 {@link park} 的 XS_CMD_SEARCH_FINISH 一并清除, 不会留给下一个请求
+	 */
+	#[\Override]
+	protected function handshake(): void
+	{
+		if (!$this->_persistent || !$this->xs instanceof XS) {
+			parent::handshake();
+			return;
+		}
+		// 有未读数据或对端已关闭
+		if ($this->hasRespond()) {
+			throw new XSException('Stale persistent connection');
+		}
+		$name = $this->xs->getName();
+		$this->write(implode('', [
+			new XSCommand(['cmd' => XS_CMD_TIMEOUT, 'arg' => $this->persistentIdle()]),
+			new XSCommand(['cmd' => XS_CMD_USE, 'buf' => $name]),
+			new XSCommand(XS_CMD_SEARCH_DB_TOTAL),
+		]));
+		foreach ([XS_CMD_OK_TIMEOUT_SET, XS_CMD_OK_PROJECT, XS_CMD_OK_DB_TOTAL] as $expect) {
+			$res = $this->getRespond();
+			if ($res->cmd !== XS_CMD_OK || $res->arg !== $expect) {
+				throw new XSException('Unusable persistent connection {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}');
+			}
+		}
+		$this->_project = $name;
+	}
+
+	/**
+	 * 把长连接交还给服务端主循环, 以便本进程的下一个请求复用
+	 * XS_CMD_SEARCH_FINISH 会结束检索任务: 释放服务端工作线程, 并清除本次的全部查询状态.
+	 * 必须单独发送并等到应答 (实测: 紧跟其后的指令会被服务端搁置到下次有数据到达时才处理).
+	 */
+	#[\Override]
+	protected function park(): bool
+	{
+		try {
+			// 尚未发出的静默指令直接丢弃; 还有未读应答说明协议已错位
+			$this->_sendBuffer = '';
+			if ($this->hasRespond()) {
+				return false;
+			}
+			$this->write((string) new XSCommand(XS_CMD_SEARCH_FINISH));
+			$res = $this->getRespond();
+			return $res->cmd === XS_CMD_OK && $res->arg === XS_CMD_OK_FINISHED && !$this->hasRespond();
+		} catch (XSException) {
+			return false;
+		}
 	}
 
 	/**
@@ -416,7 +499,7 @@ class XSSearch extends XSServer
 			$to = null;
 		}
 		if ($from !== null || $to !== null) {
-			if (strlen($from) > 255 || strlen($to) > 255) {
+			if (strlen((string) $from) > 255 || strlen((string) $to) > 255) {
 				throw new XSException('Value of range is too long');
 			}
 
@@ -748,7 +831,7 @@ class XSSearch extends XSServer
 			$result = $this->search($type . ':1');
 			foreach ($result as $doc) /* @var $doc XSDocument */ {
 				$body = $doc->body;
-				$ret[$body] = $doc->f($type);
+				$ret[(string) $body] = $doc->f($type);
 			}
 			$this->restoreDb();
 		} catch (XSException $e) {
@@ -789,7 +872,7 @@ class XSSearch extends XSServer
 			foreach ($result as $doc) /* @var $doc XSDocument */ {
 				$doc->setCharset($this->_charset);
 				$body = $doc->body;
-				if (!strcasecmp($body, $query)) {
+				if ($body === null || !strcasecmp($body, $query)) {
 					continue;
 				}
 				$ret[] = $body;

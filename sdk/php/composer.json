@@ -20,7 +20,7 @@
 		"source": "https://github.com/hightman/xunsearch/"
 	},
 	"require": {
-		"php": ">=5.3.0",
+		"php": ">=8.6.0",
 		"ext-mbstring": "*",
 		"lib-pcre": "*"
 	},

@@ -156,7 +156,7 @@ try {
 		// list all 
 		if ($limit === null) {
 			$offset = $limit1 = 0;
-		} elseif (($pos = strpos($limit, ',')) === false) {
+		} elseif (($pos = strpos((string) $limit, ',')) === false) {
 			$offset = 0;
 		} else {
 			$limit1 = intval(substr($limit, $pos + 1));
@@ -221,7 +221,7 @@ try {
 			}
 		}
 
-		if (($pos = strpos($limit, ',')) === false) {
+		if (($pos = strpos((string) $limit, ',')) === false) {
 			$offset = 0;
 		} else {
 			$limit1 = intval(substr($limit, $pos + 1));
@@ -383,7 +383,7 @@ try {
 function cliHighlight($str)
 {
 	global $search;
-	$str = $search->highlight($str);
+	$str = (string) $search->highlight((string) $str);
 	$str = preg_replace('#<em>(.+?)</em>#', "\033[7m\\1\033[m", $str) . ' ';
 	$str = strtr($str, array('<em>' => '', '</em>' => ''));
 	return $str;

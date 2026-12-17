@@ -10,7 +10,7 @@
  *
  * <ul>
  * <li>XS 是 XunSearch 的统一缩写, XS 是解决方案而不仅仅针对搜索, 还包括索引管理等</li>
- * <li>XS 运行环境要求 PHP 5.2.0 及以上版本, 带有 SPL 扩展</li>
+ * <li>XS 运行环境要求 PHP 8.6.0 及以上版本, 带有 SPL 扩展</li>
  * <li>如果您的数据包含 utf-8 以外的编码(如: gbk), 则要求安装 mbstring 或 iconv 以便转换编码</li>
  * <li>对于 bool 类型函数/方法若无特别说明, 均表示成功返回 true, 失败返回 false</li>
  * <li>对于致命的异常情况均抛出类型为 XSException 的异常, 应将 xs 所有操作放入 try/catch 区块</li>
@@ -120,6 +120,8 @@ class XSException extends Exception
  */
 class XSErrorException extends XSException
 {
+	/** @var callable|null 加载 SDK 前已注册的错误处理器 */
+	public static $prevHandler = null;
 	private $_file, $_line;
 
 	/**
@@ -135,11 +137,7 @@ class XSErrorException extends XSException
 	{
 		$this->_file = $file;
 		$this->_line = $line;
-		if (version_compare(PHP_VERSION, '5.3.0', '>=')) {
-			parent::__construct($message, $code, $previous);
-		} else {
-			parent::__construct($message, $code);
-		}
+		parent::__construct($message, $code, $previous);
 	}
 
 	/**
@@ -640,15 +638,10 @@ class XS extends XSComponent
 		$cache_write = '';
 		if (strlen($file) < 255 && file_exists($file)) {
 			$cache_key = md5(__CLASS__ . '::ini::' . realpath($file));
+			// xcache / eAccelerator 均不支持 PHP 7+, 只保留 APCu
 			if (function_exists('apcu_fetch')) {
 				$cache = apcu_fetch($cache_key);
 				$cache_write = 'apcu_store';
-			} elseif (function_exists('xcache_get') && php_sapi_name() !== 'cli') {
-				$cache = xcache_get($cache_key);
-				$cache_write = 'xcache_set';
-			} elseif (function_exists('eaccelerator_get')) {
-				$cache = eaccelerator_get($cache_key);
-				$cache_write = 'eaccelerator_put';
 			}
 			if ($cache && isset($cache['mtime']) && isset($cache['scheme'])
 				&& filemtime($file) <= $cache['mtime']) {
@@ -707,9 +700,17 @@ spl_autoload_register('XS::autoload', true, true);
  */
 function xsErrorHandler($errno, $error, $file, $line)
 {
-	if (($errno & ini_get('error_reporting')) && !strncmp($file, XS_LIB_ROOT, strlen(XS_LIB_ROOT))) {
+	// PHP 8 起 @ 只改 error_reporting()，不再改 ini 值，必须用 error_reporting() 判断才能尊重 @
+	// 弃用提示只是提醒，不应打断业务，交回给原处理器/PHP 记录
+	if (($errno & error_reporting()) && !($errno & (E_DEPRECATED | E_USER_DEPRECATED))
+		&& !strncmp($file, XS_LIB_ROOT, strlen(XS_LIB_ROOT))) {
 		throw new XSErrorException($errno, $error, $file, $line);
+	}
+	// 不吞掉框架/应用已注册的错误处理器；被 @ 或 error_reporting 屏蔽的错误不转发
+	// (原处理器注册时的级别掩码无法取回，这里以 error_reporting() 为准)
+	if (XSErrorException::$prevHandler !== null && ($errno & error_reporting())) {
+		return call_user_func(XSErrorException::$prevHandler, $errno, $error, $file, $line);
 	}
 	return false;
 }
-set_error_handler('xsErrorHandler');
+XSErrorException::$prevHandler = set_error_handler('xsErrorHandler');

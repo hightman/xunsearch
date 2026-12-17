@@ -24,9 +24,9 @@ XSUtil::setCharset($charset);
 // result number record
 $result = array(
 	'PHP 版本' => array(
-		'type' => (version_compare(PHP_VERSION, '5.2.0', '>=') ? '' : 'ERROR:') . PHP_VERSION,
+		'type' => (version_compare(PHP_VERSION, '8.6.0', '>=') ? '' : 'ERROR:') . PHP_VERSION,
 		'used' => 'XS(core)',
-		'note' => 'PHP 5.2.0 或更高版本是必须的。',
+		'note' => 'PHP 8.6.0 或更高版本是必须的。',
 	),
 	'SPL 扩展' => array(
 		'type' => extension_loaded('spl') ? 'OK' : 'ERROR',
@@ -134,14 +134,9 @@ function check_conv()
 function check_cache()
 {
 	$rec = array();
-	if (function_exists('apc_fetch')) {
-		$rec[] = 'apc';
-	}
-	if (function_exists('xcache_get')) {
-		$rec[] = 'xcache';
-	}
-	if (function_exists('eaccelerator_get')) {
-		$rec[] = 'eAccelerator';
+	// SDK 只使用 APCu 缓存配置解析结果 (见 XS::loadIniFile)
+	if (function_exists('apcu_fetch')) {
+		$rec[] = 'apcu';
 	}
 	if (count($rec) === 0) {
 		return 'WARNING';
@@ -153,9 +148,6 @@ function check_cache()
 function check_mysql()
 {
 	$rec = array();
-	if (function_exists('mysql_connect')) {
-		$rec[] = 'mysql';
-	}
 	if (class_exists('mysqli')) {
 		$rec[] = 'mysqli';
 	}
@@ -172,9 +164,6 @@ function check_mysql()
 function check_sqlite()
 {
 	$rec = array();
-	if (function_exists('sqlite_open')) {
-		$rec[] = 'sqlite';
-	}
 	if (class_exists('sqlite3')) {
 		$rec[] = 'sqlite3';
 	}
