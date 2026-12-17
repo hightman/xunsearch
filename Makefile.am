@@ -46,7 +46,6 @@ install-customDATA:
 	    $(sysconfDATA_INSTALL) "$$d$$p" "$(DESTDIR)$(customdir)/$$f"; \
 	  fi; \
 	done
-	@sh notify-sh $(prefix)
 
 uninstall-customDATA:
 	@$(NORMAL_UNINSTALL)
