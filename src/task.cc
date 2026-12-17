@@ -971,6 +971,7 @@ static int zcmd_task_get_total(XS_CONN *conn)
 	XS_CMD *cmd = conn->zcmd;
 	struct search_zarg *zarg = (struct search_zarg *) conn->zarg;
 	Xapian::Query qq;
+	bool exact;
 
 	conn_server_add_num_task(1);
 	// check db & data length
@@ -995,6 +996,7 @@ static int zcmd_task_get_total(XS_CONN *conn)
 
 	// get total & count
 	total = zarg->db->get_doccount();
+	exact = (cmd->arg1 & CMD_SEARCH_COUNT_EXACT) ? true : false;
 	if (qq.empty()) {
 		count = total;
 	} else {
@@ -1005,6 +1007,9 @@ static int zcmd_task_get_total(XS_CONN *conn)
 		if (!(conn->flag & CONN_FLAG_CH_DB)) {
 			struct cache_count *cc;
 			string key = "Count for " + string(conn->user->name) + ": " + qq.get_description();
+			if (exact) {
+				key += " Exact";
+			}
 
 			md5_r(key.data(), md5);
 			cache_flag |= CACHE_USE;
@@ -1036,9 +1041,9 @@ static int zcmd_task_get_total(XS_CONN *conn)
 			zarg->eq->set_sort_by_relevance(); // sort reset
 			zarg->eq->set_query(qq);
 
-			Xapian::MSet mset = zarg->eq->get_mset(0, MAX_SEARCH_RESULT);
+			Xapian::MSet mset = zarg->eq->get_mset(0, MAX_SEARCH_RESULT, exact ? total : 0);
 			count = mset.get_matches_estimated();
-			log_debug_conn("search count estimated (COUNT:%d)", count);
+			log_debug_conn("search count %s (COUNT:%d)", exact ? "exact" : "estimated", count);
 
 #ifdef HAVE_MEMORY_CACHE
 			if (cache_flag & CACHE_USE) {
@@ -1083,6 +1088,7 @@ static int zcmd_task_get_result(XS_CONN *conn)
 	char md5[33];
 #endif
 	Xapian::Query qq;
+	bool exact;
 	unsigned char facets[MAX_SEARCH_FACETS + 2];
 
 	conn_server_add_num_task(1);
@@ -1160,6 +1166,7 @@ static int zcmd_task_get_result(XS_CONN *conn)
 #endif	
 
 	total = zarg->db->get_doccount();
+	exact = (cmd->arg1 & CMD_SEARCH_COUNT_EXACT) ? true : false;
 #ifdef HAVE_MEMORY_CACHE
 	// Only cache for default db with default sorter, and only top MAX_SEARCH_RESUT items
 	// KEY: MD5("Result for " +  user + ": " + query");
@@ -1168,6 +1175,9 @@ static int zcmd_task_get_result(XS_CONN *conn)
 		string key = "Result for " + string(conn->user->name) + ": " + qq.get_description();
 		if (facets[1] != '\0') {
 			key += " Facets: " + string((const char *) facets);
+		}
+		if (exact) {
+			key += " Exact";
 		}
 
 		cache_flag |= CACHE_USE;
@@ -1215,7 +1225,7 @@ static int zcmd_task_get_result(XS_CONN *conn)
 			zarg->eq->add_matchspy(spy[i - 1]);
 		}
 
-		Xapian::MSet mset = zarg->eq->get_mset(off2, limit2, facets[0] == '+' ? total : 0);
+		Xapian::MSet mset = zarg->eq->get_mset(off2, limit2, (exact || facets[0] == '+') ? total : 0);
 		count = mset.get_matches_estimated();
 		log_debug_conn("search result estimated (COUNT:%d, OFF2:%d, LIMIT2:%d)", count, off2, limit2);
 

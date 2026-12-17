@@ -188,13 +188,13 @@ struct xs_import_hdr
 /**
  * Get the number of matched documents, cache enabled
  * NOTE: If you have to read the search results, use CMD_SEARCH_GET_RESULT instead.
- * arg2:default_op, blen:query_len, buf:query
+ * arg1:flag(CMD_SEARCH_COUNT_EXACT), arg2:default_op, blen:query_len, buf:query
  */
 #define	CMD_SEARCH_GET_TOTAL	65
 
 /**
  * Get matched search results
- * arg2:default_op, blen:query_len, buf:query
+ * arg1:flag(CMD_SEARCH_COUNT_EXACT), arg2:default_op, blen:query_len, buf:query
  * blen1:8, buf1:int(offset)+int(limit)
  */
 #define	CMD_SEARCH_GET_RESULT	66
@@ -559,6 +559,9 @@ struct xs_import_hdr
 #define CMD_SEARCH_MISC_SYN_SCALE		1
 #define CMD_SEARCH_MISC_MATCHED_TERM	2
 #define CMD_SEARCH_MISC_WEIGHT_SCHEME	3
+
+// 12. search count flag (arg1 of CMD_SEARCH_GET_TOTAL & CMD_SEARCH_GET_RESULT)
+#define	CMD_SEARCH_COUNT_EXACT		1
 
 /**
  * ----------------------------------

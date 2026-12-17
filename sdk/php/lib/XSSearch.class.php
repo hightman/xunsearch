@@ -50,6 +50,7 @@ class XSSearch extends XSServer
 	private $_facets = array();
 	private $_limit = 0, $_offset = 0;
 	private $_charset = 'UTF-8';
+	private bool $_exactCount = false;
 
 	/**
 	 * 连接搜索服务端并初始化
@@ -167,6 +168,24 @@ class XSSearch extends XSServer
 	public function setFuzzy($value = true)
 	{
 		$this->_defaultOp = $value === true ? XS_CMD_QUERY_OP_OR : XS_CMD_QUERY_OP_AND;
+		return $this;
+	}
+
+	/**
+	 * 设置是否返回精确的匹配数量
+	 * 默认情况下 {@link count} 与 {@link getLastCount} 返回的是估算值, 数据量很小或翻到不同页时都可能有出入;
+	 * 开启后服务端会完整检查所有匹配文档, 结果是精确值, 但匹配文档很多的查询会明显变慢 (通常数倍), 请只在需要时开启。
+	 * 该设置在连接期间一直有效, 需要 1.5.1 及以上的服务端, 更早的服务端会忽略它并继续返回估算值。
+	 * @param bool $value 设为 true 表示精确计数, 设为 false 恢复为估算
+	 * @return XSSearch 返回对象本身以支持串接操作
+	 */
+	public function setExactCount($value = true)
+	{
+		$value = $value === true;
+		if ($value !== $this->_exactCount) {
+			$this->_exactCount = $value;
+			$this->_count = null;
+		}
 		return $this;
 	}
 
@@ -688,7 +707,7 @@ class XSSearch extends XSServer
 	 * @param string $query 搜索语句, 若传入 null 使用默认语句, 调用后会还原默认排序方式
 	 *        如果搜索语句和最近一次 {@link search} 的语句一样, 请改用 {@link getLastCount} 以提升效率
 	 *        最大长度为 80 字节
-	 * @return int 匹配的搜索结果数量, 估算数值
+	 * @return int 匹配的搜索结果数量, 估算数值; 调用过 {@link setExactCount} 则为精确值
 	 */
 	public function count($query = null)
 	{
@@ -697,7 +716,7 @@ class XSSearch extends XSServer
 			return $this->_count;
 		}
 
-		$cmd = new XSCommand(XS_CMD_SEARCH_GET_TOTAL, 0, $this->_defaultOp, $query);
+		$cmd = new XSCommand(XS_CMD_SEARCH_GET_TOTAL, $this->_exactCount ? XS_CMD_SEARCH_COUNT_EXACT : 0, $this->_defaultOp, $query);
 		$res = $this->execCommand($cmd, XS_CMD_OK_SEARCH_TOTAL);
 		$ret = unpack('Icount', $res->buf);
 
@@ -724,7 +743,7 @@ class XSSearch extends XSServer
 		$page = pack('II', $this->_offset, $this->_limit > 0 ? $this->_limit : self::PAGE_SIZE);
 
 		// get result header
-		$cmd = new XSCommand(XS_CMD_SEARCH_GET_RESULT, 0, $this->_defaultOp, $query, $page);
+		$cmd = new XSCommand(XS_CMD_SEARCH_GET_RESULT, $this->_exactCount ? XS_CMD_SEARCH_COUNT_EXACT : 0, $this->_defaultOp, $query, $page);
 		$res = $this->execCommand($cmd, XS_CMD_OK_RESULT_BEGIN);
 		$tmp = unpack('Icount', $res->buf);
 		$this->_lastCount = $tmp['count'];
@@ -789,7 +808,7 @@ class XSSearch extends XSServer
 	}
 
 	/**
-	 * 获取最近那次搜索的匹配总数估值
+	 * 获取最近那次搜索的匹配总数估值 (调用过 {@link setExactCount} 则为精确值)
 	 * @return int 匹配数据量, 如从未搜索则返回 false
 	 * @see search
 	 */
