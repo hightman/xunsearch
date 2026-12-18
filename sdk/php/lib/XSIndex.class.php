@@ -42,7 +42,7 @@ class XSIndex extends XSServer
 	 * 重写此方法是为了同步到额外增加的多个索引服务端
 	 */
 	#[\Override]
-	public function execCommand(XSCommand|array|int $cmd, int $res_arg = XS_CMD_NONE, int $res_cmd = XS_CMD_OK): XSCommand|true
+	public function execCommand(XSCommand|array|int $cmd, int $res_arg = XS_CMD_NONE, int $res_cmd = XS_CMD_OK): XSCommand|bool
 	{
 		$res = parent::execCommand($cmd, $res_arg, $res_cmd);
 		foreach (self::$_adds as $srv) {

@@ -146,10 +146,10 @@ check('连接地址解析', function () {
 	$ret = array();
 	foreach (array(8383, 'a.b:99', '/s.sock', 'file:///tmp/x') as $conn) {
 		$ep = XSEndpoint::parse($conn);
-		$ret[] = $ep->type->name . '|' . $ep;
+		$ret[] = $ep->type . '|' . $ep;
 	}
 	return $ret;
-}, array('Tcp|localhost:8383', 'Tcp|a.b:99', 'Unix|unix:///s.sock', 'File|file:///tmp/x'));
+}, array('tcp|localhost:8383', 'tcp|a.b:99', 'unix|unix:///s.sock', 'file|file:///tmp/x'));
 check('连接状态', function () use ($search) {
 	$before = array($search->connected, $search->project, $search->hasRespond());
 	$search->close();

@@ -39,7 +39,7 @@ class XSSearch extends XSServer
 	/**
 	 * 项目配置 server.persistent = yes 时, 长连接在服务端的空闲保留秒数
 	 */
-	public const int PERSISTENT_IDLE = 30;
+	public const PERSISTENT_IDLE = 30;
 
 	private $_defaultOp = XS_CMD_QUERY_OP_AND;
 	private $_prefix, $_fieldSet, $_resetScheme = false;
@@ -80,7 +80,7 @@ class XSSearch extends XSServer
 		$value = strtolower(trim((string) ($this->xs->getConfig()['server.persistent'] ?? '')));
 		return match (true) {
 			in_array($value, ['yes', 'true', 'on'], true) => self::PERSISTENT_IDLE,
-			ctype_digit($value) => clamp((int) $value, 0, 0xffff),
+			ctype_digit($value) => max(0, min((int) $value, 0xffff)),
 			default => 0,
 		};
 	}
@@ -115,8 +115,8 @@ class XSSearch extends XSServer
 		]));
 		foreach ([XS_CMD_OK_TIMEOUT_SET, XS_CMD_OK_PROJECT, XS_CMD_OK_DB_TOTAL] as $expect) {
 			$res = $this->getRespond();
-			if ($res->cmd !== XS_CMD_OK || $res->arg !== $expect) {
-				throw new XSException('Unusable persistent connection {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}');
+			if ($res->cmd !== XS_CMD_OK || $res->getArg() !== $expect) {
+				throw new XSException('Unusable persistent connection {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}');
 			}
 		}
 		$this->_project = $name;
@@ -138,7 +138,7 @@ class XSSearch extends XSServer
 			}
 			$this->write((string) new XSCommand(XS_CMD_SEARCH_FINISH));
 			$res = $this->getRespond();
-			return $res->cmd === XS_CMD_OK && $res->arg === XS_CMD_OK_FINISHED && !$this->hasRespond();
+			return $res->cmd === XS_CMD_OK && $res->getArg() === XS_CMD_OK_FINISHED && !$this->hasRespond();
 		} catch (XSException) {
 			return false;
 		}
@@ -776,7 +776,7 @@ class XSSearch extends XSServer
 			} elseif ($res->cmd == XS_CMD_SEARCH_RESULT_FIELD) {
 				// fields of doc
 				if (isset($doc)) {
-					$name = isset($vnoes[$res->arg]) ? $vnoes[$res->arg] : $res->arg;
+					$name = isset($vnoes[$res->getArg()]) ? $vnoes[$res->getArg()] : $res->getArg();
 					$doc->setField($name, $res->buf);
 				}
 			} elseif ($res->cmd == XS_CMD_SEARCH_RESULT_MATCHED) {
@@ -784,11 +784,11 @@ class XSSearch extends XSServer
 				if (isset($doc)) {
 					$doc->setField('matched', explode(' ', $res->buf), true);
 				}
-			} elseif ($res->cmd == XS_CMD_OK && $res->arg == XS_CMD_OK_RESULT_END) {
+			} elseif ($res->cmd == XS_CMD_OK && $res->getArg() == XS_CMD_OK_RESULT_END) {
 				// got the end
 				break;
 			} else {
-				$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}';
+				$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}';
 				throw new XSException($msg);
 			}
 		}
@@ -933,12 +933,12 @@ class XSSearch extends XSServer
 				$res = $this->getRespond();
 				if ($res->cmd == XS_CMD_SEARCH_RESULT_FIELD) {
 					$ret[] = XS::convert($res->buf, $this->_charset, 'UTF-8');
-				} elseif ($res->cmd == XS_CMD_OK && $res->arg == XS_CMD_OK_RESULT_END) {
+				} elseif ($res->cmd == XS_CMD_OK && $res->getArg() == XS_CMD_OK_RESULT_END) {
 					// got the end
 					// echo "Parsed Query: " . $res->buf . "\n";
 					break;
 				} else {
-					$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}';
+					$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}';
 					throw new XSException($msg);
 				}
 			}

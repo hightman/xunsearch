@@ -24,9 +24,9 @@ XSUtil::setCharset($charset);
 // result number record
 $result = array(
 	'PHP 版本' => array(
-		'type' => (version_compare(PHP_VERSION, '8.6.0', '>=') ? '' : 'ERROR:') . PHP_VERSION,
+		'type' => (version_compare(PHP_VERSION, '8.1.0', '>=') ? '' : 'ERROR:') . PHP_VERSION,
 		'used' => 'XS(core)',
-		'note' => 'PHP 8.6.0 或更高版本是必须的。',
+		'note' => 'PHP 8.1.0 或更高版本是必须的。',
 	),
 	'SPL 扩展' => array(
 		'type' => extension_loaded('spl') ? 'OK' : 'ERROR',

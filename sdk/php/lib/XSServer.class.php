@@ -2,10 +2,10 @@
 /**
  * XSServer 类定义文件
  *
- * 本文件要求 PHP 8.6 及以上版本, 用到的语言特性:
- * 属性钩子(8.4)、类型化类常量与 #[\Override](8.3)、readonly 类与独立 true 类型(8.2)、
- * 枚举与 never(8.1)、构造器属性提升/match/联合类型/static 返回类型(8.0)、
- * 管道操作符与 #[\NoDiscard](8.5)、部分函数应用与 clamp()(8.6)
+ * 本文件要求 PHP 8.1 及以上版本, 用到的语言特性仅限 8.0 就有的:
+ * 构造器属性提升、match、联合类型、mixed 与 static 返回类型.
+ * 请勿使用更新的语法 (枚举、readonly、类型化类常量、属性钩子、管道操作符等), 以免在较早的 8.x 上无法解析;
+ * #[\Override]、#[\NoDiscard] 这类注解在不认识它们的版本上会被忽略, 可以保留.
  *
  * @author hightman
  * @link http://www.xunsearch.com/
@@ -28,9 +28,9 @@ class XSCommand extends XSComponent implements Stringable
 	/**
 	 * 封包头部长度及其 pack/unpack 格式
 	 */
-	public const int HEADER_SIZE = 8;
-	public const string HEADER_PACK = 'CCCCI';
-	public const string HEADER_UNPACK = 'Ccmd/Carg1/Carg2/Cblen1/Iblen';
+	public const HEADER_SIZE = 8;
+	public const HEADER_PACK = 'CCCCI';
+	public const HEADER_UNPACK = 'Ccmd/Carg1/Carg2/Cblen1/Iblen';
 
 	/**
 	 * @var int 命令代码
@@ -61,17 +61,6 @@ class XSCommand extends XSComponent implements Stringable
 	public string $buf1 = '';
 
 	/**
-	 * @var int 参数, 相当于 (arg1<<8)|arg2 的值 (虚拟属性, 不占存储)
-	 */
-	public int $arg {
-		get => ($this->arg1 << 8) | $this->arg2;
-		set {
-			$this->arg1 = ($value >> 8) & 0xff;
-			$this->arg2 = $value & 0xff;
-		}
-	}
-
-	/**
 	 * 构造函数
 	 * @param int|array $cmd 命令类型或命令数组
 	 *        当类型为 int 表示命令代码, 范围是 1~255, 参见 xs_cmd.inc.php 里的定义
@@ -89,7 +78,8 @@ class XSCommand extends XSComponent implements Stringable
 		}
 		foreach ($cmd as $key => $value) {
 			match ($key) {
-				'cmd', 'arg1', 'arg2', 'arg' => $this->$key = (int) $value,
+				'cmd', 'arg1', 'arg2' => $this->$key = (int) $value,
+				'arg' => $this->setArg((int) $value),
 				'buf', 'buf1' => $this->$key = (string) $value,
 				default => null, // 忽略 blen, blen1 等未知键
 			};
@@ -116,7 +106,7 @@ class XSCommand extends XSComponent implements Stringable
 	 */
 	public function getArg(): int
 	{
-		return $this->arg;
+		return ($this->arg1 << 8) | $this->arg2;
 	}
 
 	/**
@@ -125,7 +115,8 @@ class XSCommand extends XSComponent implements Stringable
 	 */
 	public function setArg(int $arg): void
 	{
-		$this->arg = $arg;
+		$this->arg1 = ($arg >> 8) & 0xff;
+		$this->arg2 = $arg & 0xff;
 	}
 }
 
@@ -134,14 +125,14 @@ class XSCommand extends XSComponent implements Stringable
  *
  * @package XS
  */
-enum XSEndpointType
+final class XSEndpointType
 {
 	/** host:port 或纯端口号 */
-	case Tcp;
+	public const Tcp = 'tcp';
 	/** 本地套接字路径 */
-	case Unix;
+	public const Unix = 'unix';
 	/** file:// 开头, 只写的本地文件, 用于保存索引交换数据 */
-	case File;
+	public const File = 'file';
 }
 
 /**
@@ -149,10 +140,13 @@ enum XSEndpointType
  *
  * @package XS
  */
-final readonly class XSEndpoint implements Stringable
+final class XSEndpoint implements Stringable
 {
+	/**
+	 * @param string $type 地址类型, XSEndpointType 中的常量之一
+	 */
 	public function __construct(
-		public XSEndpointType $type,
+		public string $type,
 		public string $host,
 		public int $port = -1,
 	) {
@@ -196,6 +190,7 @@ final readonly class XSEndpoint implements Stringable
  * 同时兼容于 indexd, searchd, 所有交互均采用 {@link XSCommand} 对象
  *
  * @property string $project 当前使用的项目名
+ * @property-read bool $connected 连接当前是否可用
  * @property-write int $timeout 服务端IO超时秒数, 默认为 5秒
  * @author hightman <hightman@twomice.net>
  * @version 1.0.0
@@ -206,15 +201,15 @@ class XSServer extends XSComponent
 	/**
 	 * 连接标志定义(常量)
 	 */
-	public const int FILE = 0x01;
-	public const int BROKEN = 0x02;
+	public const FILE = 0x01;
+	public const BROKEN = 0x02;
 
 	/**
 	 * 建立连接的超时秒数, 以及读写超时秒数的默认值与上限
 	 */
-	protected const int CONNECT_TIMEOUT = 5;
-	protected const int IO_TIMEOUT = 30;
-	protected const int IO_TIMEOUT_MAX = 86400;
+	protected const CONNECT_TIMEOUT = 5;
+	protected const IO_TIMEOUT = 30;
+	protected const IO_TIMEOUT_MAX = 86400;
 
 	/**
 	 * @var resource|null 连接资源 (资源类型无法声明, 故为 mixed)
@@ -242,10 +237,12 @@ class XSServer extends XSComponent
 	private static array $_persistentInUse = [];
 
 	/**
-	 * @var bool 连接当前是否可用 (只读)
+	 * 连接当前是否可用, 也可以通过只读属性 connected 访问
+	 * @return bool
 	 */
-	public bool $connected {
-		get => $this->_sock !== null && !($this->_flag & self::BROKEN);
+	public function getConnected(): bool
+	{
+		return $this->_sock !== null && !($this->_flag & self::BROKEN);
 	}
 
 	/**
@@ -346,17 +343,17 @@ class XSServer extends XSComponent
 	 */
 	public function close(bool $ioerr = false): void
 	{
-		if (!$this->connected) {
+		if (!$this->getConnected()) {
 			return;
 		}
 		if ($this->_persistent && !$ioerr) {
 			// park() 内部读写失败时会以 $ioerr = true 重入本方法完成关闭
-			if ($this->park() && $this->connected) {
+			if ($this->park() && $this->getConnected()) {
 				// 保留连接: 只解除本对象与它的关联, 不关闭
 				$this->detach();
 				return;
 			}
-			if (!$this->connected) {
+			if (!$this->getConnected()) {
 				return;
 			}
 		}
@@ -431,7 +428,7 @@ class XSServer extends XSComponent
 	 */
 	public function setTimeout(int $sec): void
 	{
-		$this->execCommand(['cmd' => XS_CMD_TIMEOUT, 'arg' => clamp($sec, 0, 0xffff)], XS_CMD_OK_TIMEOUT_SET);
+		$this->execCommand(['cmd' => XS_CMD_TIMEOUT, 'arg' => max(0, min($sec, 0xffff))], XS_CMD_OK_TIMEOUT_SET);
 	}
 
 	/**
@@ -443,7 +440,7 @@ class XSServer extends XSComponent
 	 * @return XSCommand|true 若无需要检测结果则返回 true, 其它返回响应的 XSCommand 对象
 	 * @throw XSException 操作失败或响应命令不正确时抛出异常
 	 */
-	public function execCommand(XSCommand|array|int $cmd, int $res_arg = XS_CMD_NONE, int $res_cmd = XS_CMD_OK): XSCommand|true
+	public function execCommand(XSCommand|array|int $cmd, int $res_arg = XS_CMD_NONE, int $res_cmd = XS_CMD_OK): XSCommand|bool
 	{
 		// create command object
 		if (!$cmd instanceof XSCommand) {
@@ -471,11 +468,11 @@ class XSServer extends XSComponent
 
 		// check respond
 		if ($res->cmd === XS_CMD_ERR && $res_cmd != XS_CMD_ERR) {
-			throw new XSException($res->buf, $res->arg);
+			throw new XSException($res->buf, $res->getArg());
 		}
 		// got unexpected respond command
-		if ($res->cmd != $res_cmd || ($res_arg != XS_CMD_NONE && $res->arg != $res_arg)) {
-			throw new XSException('Unexpected respond {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}');
+		if ($res->cmd != $res_cmd || ($res_arg != XS_CMD_NONE && $res->getArg() != $res_arg)) {
+			throw new XSException('Unexpected respond {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}');
 		}
 		return $res;
 	}
@@ -502,7 +499,7 @@ class XSServer extends XSComponent
 	public function getRespond(): XSCommand
 	{
 		// read data from server
-		$hdr = $this->read(XSCommand::HEADER_SIZE) |> unpack(XSCommand::HEADER_UNPACK, ?);
+		$hdr = unpack(XSCommand::HEADER_UNPACK, $this->read(XSCommand::HEADER_SIZE));
 		$res = new XSCommand($hdr);
 		$res->buf = $this->read($hdr['blen']);
 		$res->buf1 = $this->read($hdr['blen1']);
@@ -517,7 +514,7 @@ class XSServer extends XSComponent
 	public function hasRespond(): bool
 	{
 		// check socket
-		if (!$this->connected || $this->_flag & self::FILE) {
+		if (!$this->getConnected() || $this->_flag & self::FILE) {
 			return false;
 		}
 		$wfds = $xfds = [];
@@ -610,7 +607,7 @@ class XSServer extends XSComponent
 		// 长连接按地址在进程内唯一, 已被其它对象占用时退回普通连接
 		$key = (string) $ep;
 		$persistent = !$this->_persistentOff && !isset(self::$_persistentInUse[$key]) && $this->persistentIdle() > 0;
-		$open = $persistent ? pfsockopen(...) : fsockopen(...);
+		$open = $persistent ? 'pfsockopen' : 'fsockopen';
 		if (($sock = @$open($ep->host, $ep->port, $errno, $error, self::CONNECT_TIMEOUT)) === false) {
 			throw new XSException($error . '(C#' . $errno . ', ' . $ep->host . ':' . $ep->port . ')');
 		}
@@ -621,7 +618,7 @@ class XSServer extends XSComponent
 
 		// set socket options: 比脚本执行时限早 1 秒超时, 但至少 1 秒 (0 会导致读写立刻超时)
 		$limit = (int) ini_get('max_execution_time');
-		$timeout = $limit > 0 ? clamp($limit - 1, 1, self::IO_TIMEOUT_MAX) : self::IO_TIMEOUT;
+		$timeout = $limit > 0 ? max(1, min($limit - 1, self::IO_TIMEOUT_MAX)) : self::IO_TIMEOUT;
 		stream_set_blocking($sock, true);
 		stream_set_timeout($sock, $timeout);
 		$this->_sock = $sock;
@@ -634,7 +631,7 @@ class XSServer extends XSComponent
 	 * @param int $size 应完成的字节数
 	 * @throw XSException
 	 */
-	private function failIo(string $action, int $done, int $size): never
+	private function failIo(string $action, int $done, int $size): void
 	{
 		$meta = stream_get_meta_data($this->_sock);
 		$this->close(true);
