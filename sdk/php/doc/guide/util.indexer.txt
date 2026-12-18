@@ -26,6 +26,9 @@ $prefix/sdk/php/util/Indexer.php --help
     凡是包含冒号的数据源均视为 SQL 数据源，自动将 _--sql_ 选项的值作为参数传递给数据源；  
     其它情况则为文件数据源，自动将 _--file_ 选项的值作为参数传递给数据源对象。
 
+  * _--sql-key <field>_ 数据源为 SQL 类型时，按该字段翻页读取，代替默认的 LIMIT/OFFSET 翻页，
+    用于大表导入，详见后面“导入 SQL 数据库”一节。
+
   * _--flush_、_--flush-log_、_--info_ 是一些功能选项，与 _--source_ 分开使用。
 
   * _-d|--db <..name..>_ 指定要更新的索引数据库名称，默认是名为 db 的库。
@@ -98,7 +101,29 @@ util/Indexer.php --source=mysql://root@localhost/test --sql="select * from tbl_p
 
 # 导入 sqlite 数据源
 util/Indexer.php --source=sqlite:///tmp/test.db --sql="select * from tbl_post"
+
+# 大表按主键翻页导入
+util/Indexer.php --source=mysql://root@localhost/test --sql="select * from tbl_post" --sql-key=pid
 ~~~
+
+### 大表导入：按主键翻页
+
+默认情况下索引工具用 LIMIT/OFFSET 分批读取数据，数据库每次都要先扫过前面所有的行，
+数据量到百万级以上时会越导越慢。自 `1.5.1` 起可以用 `--sql-key=<字段>` 改为按键翻页：
+每批只读取键值大于上一批最大值的行，速度不随进度下降（40 万行的 sqlite 表实测由 52 秒降到 0.4 秒）。
+
+使用条件：
+
+* 该字段必须出现在查询结果中，并且是唯一、非空的整数列，通常就是自增主键；最好有索引。
+* SQL 语句不能包含 `ORDER BY` 和 `OFFSET`（顺序由工具按该字段升序控制）；`LIMIT` 仍然可用，表示总共最多导入多少条。
+* 如果查询结果里的字段改了名（`AS`），这里要写改名后的名字。
+* 工具会把您的 SQL 包装成子查询再加条件。单表或简单连接的查询数据库可以直接用上主键索引；
+  带 `GROUP BY`、`DISTINCT`、`UNION` 的查询数据库可能每批都重新计算一遍，这种情况不适合使用。
+
+### MySQL 字符集
+
+自 `1.5.1` 起，mysqli 和 pdo.mysql 数据源优先以 `utf8mb4` 连接数据库，4 字节的字符（表情符号、部分生僻字）
+可以完整导入；数据库不支持 `utf8mb4` 时自动退回 `utf8`。
 
 导入 CSV 数据
 -------------
