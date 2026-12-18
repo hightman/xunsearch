@@ -297,12 +297,50 @@ class XS extends XSComponent
 
 	/**
 	 * 析构函数
-	 * 由于对象交叉引用, 如需提前销毁对象, 请强制调用该函数
+	 * 由于对象交叉引用, 如需提前销毁对象, 请调用 {@link close}
 	 */
 	public function __destruct()
 	{
 		$this->_index = null;
 		$this->_search = null;
+		$this->_scws = null;
+	}
+
+	/**
+	 * 关闭本对象打开的全部服务端连接 (索引、搜索、分词), 并解除对象间的交叉引用
+	 *
+	 * XS 对象与它的 index/search 对象互相引用, 变量用完后不会被立即销毁, 连接要等到垃圾回收或脚本结束才关闭;
+	 * 而每条空闲连接会占用搜索服务端的一个工作线程直至超时。在常驻进程或命令行脚本里请对同一个项目复用一个
+	 * XS 对象; 确实需要反复创建时, 用完后调用本方法。网页请求结束时连接会自动关闭, 无需调用。
+	 *
+	 * 调用后本对象仍然可用, 再次访问 index/search 会重新建立连接, 但之前取得的 index/search 对象及其上的
+	 * 设置 (查询语句、排序、缓冲区等) 不再与本对象关联。开启了索引缓冲区时, 尚未提交的数据会在关闭前提交。
+	 */
+	public function close(): void
+	{
+		$servers = array($this->_index, $this->_search, $this->_scws);
+		if ($this->_scws !== null) {
+			// 分词连接会被 XSTokenizerScws 静态持有, 不解除的话本对象永远不会被释放
+			$this->_scws->xs = null;
+		}
+		$this->_index = $this->_search = $this->_scws = null;
+		if (self::$_lastXS === $this) {
+			self::$_lastXS = null;
+		}
+		$error = null;
+		foreach ($servers as $server) {
+			if ($server !== null) {
+				try {
+					$server->close();
+				} catch (XSException $e) {
+					// 一条连接关闭失败不应妨碍其余连接的关闭
+					$error ??= $e;
+				}
+			}
+		}
+		if ($error !== null) {
+			throw $error;
+		}
 	}
 
 	/**

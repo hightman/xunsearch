@@ -187,7 +187,8 @@ class XSTokenizerScws implements XSTokenizer
 	 */
 	public function __construct($arg = null)
 	{
-		if (self::$_server === null) {
+		// 所依附的 XS 对象被 close() 之后, 改用最近创建的 XS 对象重新取得分词连接
+		if (self::$_server === null || !self::$_server->connected) {
 			$xs = XS::getLastXS();
 			if ($xs === null) {
 				throw new XSException('An XS instance should be created before using ' . __CLASS__);
