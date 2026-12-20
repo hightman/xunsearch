@@ -1,10 +1,9 @@
--n
-*** xapian-core-1.4.20/configure.ac	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/configure.ac	2022-08-11 20:04:40.000000000 +0800
+*** xapian-core-2.0.0/configure.ac	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/configure.ac	2026-12-17 07:54:57.273191462 -0800
 ***************
-*** 1177,1182 ****
---- 1177,1241 ----
-      [Define if you want a log of methods called and other debug messages])
+*** 1248,1253 ****
+--- 1248,1312 ----
+      AC_DEFINE([FOLLOWS_IEEE], [1], [Defined if system uses ieee format to store floating point numbers])
   fi
   
 + dnl **********************
@@ -69,13 +68,13 @@
   dnl ******************************
   dnl * Set special compiler flags *
   dnl ******************************
-*** xapian-core-1.4.20/include/xapian/queryparser.h	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/include/xapian/queryparser.h	2022-08-11 20:04:40.000000000 +0800
+*** xapian-core-2.0.0/include/xapian/queryparser.h	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/include/xapian/queryparser.h	2026-12-17 07:54:57.274191462 -0800
 ***************
-*** 1063,1068 ****
---- 1063,1101 ----
-       */
-      XAPIAN_DEPRECATED(void set_max_wildcard_expansion(Xapian::termcount));
+*** 970,975 ****
+--- 970,1008 ----
+      void set_min_wildcard_prefix(unsigned min_prefix_len,
+  				 unsigned flags = FLAG_WILDCARD|FLAG_PARTIAL);
   
 + #if 1	/* HAVE_SCWS */
 +     /** Load scws dict and rule (hightman.070706)
@@ -113,11 +112,11 @@
       /** Parse a query.
        *
        *  @param query_string  A free-text query as entered by a user
-*** xapian-core-1.4.20/include/xapian/termgenerator.h	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/include/xapian/termgenerator.h	2022-08-11 20:04:40.000000000 +0800
+*** xapian-core-2.0.0/include/xapian/termgenerator.h	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/include/xapian/termgenerator.h	2026-12-17 07:54:57.275191463 -0800
 ***************
-*** 126,131 ****
---- 126,155 ----
+*** 157,162 ****
+--- 157,186 ----
       /// Stopper strategies, for use with set_stopper_strategy().
       typedef enum { STOP_NONE, STOP_ALL, STOP_STEMMED } stop_strategy;
   
@@ -148,13 +147,13 @@
       /** Set flags.
        *
        *  The new value of flags is: (flags & mask) ^ toggle
-*** xapian-core-1.4.20/api/queryinternal.cc	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/api/queryinternal.cc	2022-08-11 20:04:40.000000000 +0800
+*** xapian-core-2.0.0/api/queryinternal.cc	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/api/queryinternal.cc	2026-12-17 07:54:57.277191464 -0800
 ***************
-*** 1243,1248 ****
---- 1243,1253 ----
+*** 2302,2307 ****
+--- 2302,2312 ----
   	// MatchNothing subqueries should have been removed by done().
-  	Assert((*i).internal.get());
+  	Assert((*i).internal);
   	(*i).internal->gather_terms(void_terms);
 + #ifdef HAVE_SCWS
 + 	// hightman: strip unused term for highlight/reform query log
@@ -164,11 +163,11 @@
       }
   }
   
-*** xapian-core-1.4.20/queryparser/queryparser_internal.h	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/queryparser/queryparser_internal.h	2022-08-11 20:04:40.000000000 +0800
+*** xapian-core-2.0.0/queryparser/queryparser_internal.h	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/queryparser/queryparser_internal.h	2026-12-17 07:55:11.617201761 -0800
 ***************
-*** 29,34 ****
---- 29,39 ----
+*** 28,33 ****
+--- 28,38 ----
   #include <xapian/queryparser.h>
   #include <xapian/stem.h>
   
@@ -181,45 +180,37 @@
   #include <map>
   
 ***************
-*** 92,97 ****
---- 97,110 ----
-      list<string> stoplist;
-      multimap<string, string> unstem;
+*** 100,105 ****
+--- 105,118 ----
+      std::list<std::string> stoplist;
+      std::multimap<std::string, std::string, std::less<>> unstem;
   
 + #ifdef HAVE_SCWS
-+     scws_t scws;
-+     scws_res_t rptr, rcur;
-+     const char *qptr;
-+     int last_off;
-+     double syn_scale;
++     scws_t scws = NULL;
++     scws_res_t rptr = NULL, rcur = NULL;
++     const char *qptr = NULL;
++     int last_off = 0;
++     double syn_scale = 1;
 + #endif
 + 
       // Map "from" -> "A" ; "subject" -> "C" ; "newsgroups" -> "G" ;
       // "foobar" -> "XFOO". FIXME: it does more than this now!
-      map<string, FieldInfo> field_map;
+      std::map<std::string, FieldInfo, std::less<>> field_map;
 ***************
-*** 125,134 ****
---- 138,155 ----
+*** 146,151 ****
+--- 159,168 ----
     public:
-      Internal() : stem_action(STEM_SOME), stopper(NULL),
-  	default_op(Query::OP_OR), errmsg(NULL),
-+ #ifdef HAVE_SCWS
-+ 	scws(NULL), rptr(NULL), rcur(NULL),
-+ 	syn_scale(1),
-+ #endif
-  	max_wildcard_expansion(0), max_partial_expansion(100),
-  	max_wildcard_type(Xapian::Query::WILDCARD_LIMIT_ERROR),
-  	max_partial_type(Xapian::Query::WILDCARD_LIMIT_MOST_FREQUENT) { }
+      Internal() { }
   
 + #ifdef HAVE_SCWS
 +     ~Internal();
 +     void load_scws(const char *fpath, bool xmem, int multi);
 + #endif
-      Query parse_query(const string & query_string, unsigned int flags, const string & default_prefix);
-  };
-  
-*** xapian-core-1.4.20/queryparser/termgenerator_internal.h	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/queryparser/termgenerator_internal.h	2022-08-11 20:04:40.000000000 +0800
+      Query parse_query(std::string_view query_string,
+  		      unsigned int flags,
+  		      std::string_view default_prefix);
+*** xapian-core-2.0.0/queryparser/termgenerator_internal.h	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/queryparser/termgenerator_internal.h	2026-12-17 07:55:06.058197762 -0800
 ***************
 *** 27,32 ****
 --- 27,36 ----
@@ -237,36 +228,32 @@
 *** 39,44 ****
 --- 43,51 ----
       Xapian::Internal::opt_intrusive_ptr<const Stopper> stopper;
-      stop_strategy stop_mode;
+      stop_strategy stop_mode = STOP_STEMMED;
       Document doc;
 + #ifdef HAVE_SCWS
-+     scws_t scws;
++     scws_t scws = NULL;
 + #endif
-      termpos cur_pos;
-      TermGenerator::flags flags;
-      unsigned max_word_length;
+      termpos cur_pos = 0;
+      termpos pos_limit = termpos(-1);
+      TermGenerator::flags flags = 0;
 ***************
-*** 46,52 ****
---- 53,66 ----
-  
+*** 48,53 ****
+--- 55,64 ----
     public:
-      Internal() : strategy(STEM_SOME), stopper(NULL), stop_mode(STOP_STEMMED),
-+ #ifdef HAVE_SCWS
-+     scws(NULL),
-+ #endif
-  	cur_pos(0), flags(TermGenerator::flags(0)), max_word_length(64) { }
+      Internal() { }
+  
 + #ifdef HAVE_SCWS
 +     ~Internal();
 +     void load_scws(const char *fpath, bool xmem, int multi);
 + #endif
       void index_text(Utf8Iterator itor,
   		    termcount weight,
-  		    const std::string & prefix,
-*** xapian-core-1.4.20/queryparser/queryparser.cc	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/queryparser/queryparser.cc	2022-08-11 20:04:40.000000000 +0800
+  		    std::string_view prefix,
+*** xapian-core-2.0.0/queryparser/queryparser.cc	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/queryparser/queryparser.cc	2026-12-17 07:54:57.279191466 -0800
 ***************
-*** 157,162 ****
---- 157,216 ----
+*** 170,175 ****
+--- 170,229 ----
       }
   }
   
@@ -325,13 +312,13 @@
 + #endif
 + 
   Query
-  QueryParser::parse_query(const string &query_string, unsigned flags,
-  			 const string &default_prefix)
-*** xapian-core-1.4.20/queryparser/queryparser_internal.cc	2022-07-04 14:01:11.000000000 +0800
---- xapian-core-scws-1.4.20/queryparser/queryparser_internal.cc	2022-08-11 20:04:40.000000000 +0800
+  QueryParser::parse_query(string_view query_string, unsigned flags,
+  			 string_view default_prefix)
+*** xapian-core-2.0.0/queryparser/queryparser_internal.cc	2026-03-16 16:17:55.000000000 -0700
+--- xapian-core-scws-2.0.0/queryparser/queryparser_internal.cc	2026-12-17 07:57:43.110313918 -0800
 ***************
-*** 166,171 ****
---- 166,174 ----
+*** 172,177 ****
+--- 172,180 ----
       string unstemmed;
       QueryParser::stem_strategy stem;
       termpos pos;
@@ -339,11 +326,11 @@
 +     vector<string> multi;
 + #endif
       Query query;
+      unsigned edit_distance;
   
-      Term(const string &name_, termpos pos_)
 ***************
-*** 250,255 ****
---- 253,290 ----
+*** 271,276 ****
+--- 274,311 ----
   	return qpi->stemmer(term);
       }
   
@@ -383,8 +370,8 @@
   	qpi->stoplist.push_back(term->name);
       }
 ***************
-*** 404,413 ****
---- 439,451 ----
+*** 452,461 ****
+--- 487,499 ----
       for (auto&& prefix : prefixes) {
   	// First try the unstemmed term:
   	string term;
@@ -399,8 +386,8 @@
   
   	Xapian::Database db = state->get_database();
 ***************
-*** 416,432 ****
---- 454,489 ----
+*** 464,480 ****
+--- 502,537 ----
   	if (syn == end && stem != QueryParser::STEM_NONE) {
   	    // If that has no synonyms, try the stemmed form:
   	    term = 'Z';
@@ -438,64 +425,71 @@
       return q;
   }
 ***************
-*** 544,549 ****
---- 601,642 ----
+*** 625,630 ****
+--- 682,730 ----
+      Query *q;
       vector<Query> prefix_subqs;
-      vector<Query> cjk_subqs;
-      const auto& prefixes = field_info->prefixes;
-+  /* hightman.20111223: used CJKTERM for multi segment */
-+  #ifdef HAVE_SCWS
-+     termcount _pos = pos + 77;
-+     for (const string& prefix : prefixes) {
-+ 	Query q = Query(prefix + name, 1, pos);
-+ 	/* hightman.20120104: get synonyms */
-+ 	if (!multi.empty()) {
-+ 	    vector<Query> multi_qs;
-+ 	    vector<string>::const_iterator mi;
-+ 	    for (mi = multi.begin(); mi != multi.end(); mi++) {
-+ 	    	multi_qs.push_back(Query(prefix + *mi, 1, _pos++));
+  
++     /* hightman.20111223: used UNBROKEN_WORDS (was CJKTERM) for multi segment */
++ #ifdef HAVE_SCWS
++     {
++ 	vector<Query> scws_subqs;
++ 	termcount _pos = pos + 77;
++ 	for (const string& prefix : prefixes) {
++ 	    Query sq = Query(prefix + name, 1, pos);
++ 	    /* hightman.20120104: get synonyms */
++ 	    if (!multi.empty()) {
++ 		vector<Query> multi_qs;
++ 		vector<string>::const_iterator mi;
++ 		for (mi = multi.begin(); mi != multi.end(); mi++) {
++ 		    multi_qs.push_back(Query(prefix + *mi, 1, _pos++));
++ 		}
++ 		Query qs = Query(state->default_op(), multi_qs.begin(), multi_qs.end());
++ 		multi_qs.clear();
++ 		scws_subqs.push_back(qs);
 + 	    }
-+ 	    Query qs = Query(state->default_op(), multi_qs.begin(), multi_qs.end());
-+ 	    multi_qs.clear();
-+ 	    cjk_subqs.push_back(qs);
-+ 	}
-+ 	if (state->flags & QueryParser::FLAG_AUTO_SYNONYMS) {
-+ 	    Xapian::Database db = state->get_database();
-+ 	    Xapian::TermIterator syn = db.synonyms_begin(name);
-+ 	    Xapian::TermIterator end = db.synonyms_end(name);
-+ 	    while (syn != end) {
-+ 		Query qs = state->get_multi_synonyms_query(*syn, prefix, _pos++);
-+ 		if (state->should_syn_scale())
-+ 		    qs = Query(Query::OP_SCALE_WEIGHT, qs, state->get_syn_scale());
-+ 		cjk_subqs.push_back(qs);
-+ 		++syn;
++ 	    if (state->flags & QueryParser::FLAG_AUTO_SYNONYMS) {
++ 		Xapian::Database db = state->get_database();
++ 		Xapian::TermIterator syn = db.synonyms_begin(name);
++ 		Xapian::TermIterator end = db.synonyms_end(name);
++ 		while (syn != end) {
++ 		    Query qs = state->get_multi_synonyms_query(*syn, prefix, _pos++);
++ 		    if (state->should_syn_scale())
++ 			qs = Query(Query::OP_SCALE_WEIGHT, qs, state->get_syn_scale());
++ 		    scws_subqs.push_back(qs);
++ 		    ++syn;
++ 		}
 + 	    }
++ 	    if (!scws_subqs.empty()) {
++ 		scws_subqs.insert(scws_subqs.begin(), sq);
++ 		sq = Query(Query::OP_SYNONYM, scws_subqs.begin(), scws_subqs.end());
++ 		scws_subqs.clear();
++ 	    }
++ 	    prefix_subqs.push_back(sq);
 + 	}
-+ 	if (!cjk_subqs.empty()) {
-+ 	    cjk_subqs.insert(cjk_subqs.begin(), q);
-+ 	    q = Query(q.OP_SYNONYM, cjk_subqs.begin(), cjk_subqs.end());
-+ 	    cjk_subqs.clear();
-+ 	}
-+ 	prefix_subqs.push_back(q);
++ 	q = new Query(Query::OP_OR, prefix_subqs.begin(), prefix_subqs.end());
++ 	delete this;
++ 	return q;
 +     }
-+  #else
-      for (const string& prefix : prefixes) {
-  	for (CJKTokenIterator tk(name); tk != CJKTokenIterator(); ++tk) {
-  	    cjk_subqs.push_back(Query(prefix + *tk, 1, pos));
++ #else	/* HAVE_SCWS */
++ 
+  #ifdef USE_ICU
+      if (state->flags & QueryParser::FLAG_WORD_BREAKS) {
+  	for (WordIterator tk(name); tk != WordIterator(); ++tk) {
 ***************
-*** 552,557 ****
---- 645,651 ----
-  				     cjk_subqs.begin(), cjk_subqs.end()));
-  	cjk_subqs.clear();
-      }
-+ #endif	/* HAVE_SCWS */
-      Query * q = new Query(Query::OP_OR,
-  			  prefix_subqs.begin(), prefix_subqs.end());
+*** 655,660 ****
+--- 755,761 ----
+  
       delete this;
+      return q;
++ #endif	/* HAVE_SCWS */
+  }
+  
+  Query
 ***************
-*** 727,738 ****
---- 821,899 ----
-     }
+*** 933,938 ****
+--- 1034,1077 ----
+      return false;
   }
   
 + /// hightman.20110701: load scws
@@ -537,30 +531,41 @@
 + #endif	/* HAVE_SCWS */
 + 
   string
-  QueryParser::Internal::parse_term(Utf8Iterator &it, const Utf8Iterator &end,
-  				  bool cjk_ngram, bool & is_cjk_term,
-  				  bool &was_acronym)
+  QueryParser::Internal::parse_term(Utf8Iterator& it, const Utf8Iterator& end,
+  				  bool try_word_break, unsigned flags,
+***************
+*** 943,948 ****
+--- 1082,1131 ----
   {
       string term;
+      char_count = 0;
 + #ifdef HAVE_SCWS
++     // Terms come from the scws segmentation done in parse_query().
++     // needs_word_break is used to flag a term segmented by scws as non-english
++     // (the "CJK term" of the 1.4.x patch), it is passed as UNBROKEN_WORDS.
++     (void)try_word_break;
++     (void)edit_distance;
 +     int off = it.raw() - qptr;
 +     while (rcur && (off > rcur->off)) {
 + 	rcur = rcur->next;
 +     }
 +     was_acronym = false;
-+     if (rcur == NULL) { 
++     if (rcur == NULL) {
 + 	it = end;
 + 	term.resize(0);
 +     } else {
 + 	// sometimes, auto_duality + word-end single word char will be repeated
-+ 	// 说明几句 => 说明/几/几句
++ 	// 说明几句 => 说明/几/几句
 + 	if (rcur->next && rcur->next->off == rcur->off && rcur->next->len > rcur->len)
 + 	    rcur = rcur->next;
 + 
 + 	it = Utf8Iterator(qptr + rcur->off);
 + 	term.append(it.raw(), rcur->len);
++ 	for (Utf8Iterator u8(term); u8 != Utf8Iterator(); ++u8) {
++ 	    ++char_count;
++ 	}
 + 	was_acronym = (rcur->attr[0] == 'n' && rcur->attr[1] == 'z') ? true : false;
-+ 	is_cjk_term = (rcur->attr[0] == 'e' && rcur->attr[1] == 'n') ? false : true;
++ 	needs_word_break = (rcur->attr[0] == 'e' && rcur->attr[1] == 'n') ? false : true;
 + 	last_off = off = rcur->off + rcur->len;
 + 	rcur = rcur->next;
 + 
@@ -569,14 +574,21 @@
 + 	if (rcur && off > rcur->off && (rcur->off + rcur->len) > off)
 + 	    off = rcur->off;
 + 	it = Utf8Iterator(qptr + off);
++ 
++ 	// right-truncation of an english term (e.g. foo*), as the 1.4.x patch did
++ 	if (!needs_word_break && first_wildcard == term.npos &&
++ 	    (flags & QueryParser::FLAG_WILDCARD) && it != end && *it == '*') {
++ 	    ++it;
++ 	    first_wildcard = char_count;
++ 	}
 +     }
 + #else	/* HAVE_SCWS */
       // Look for initials separated by '.' (e.g. P.T.O., U.N.C.L.E).
       // Don't worry if there's a trailing '.' or not.
       if (U_isupper(*it)) {
 ***************
-*** 819,824 ****
---- 980,986 ----
+*** 1108,1113 ****
+--- 1291,1297 ----
   	    }
   	}
       }
@@ -585,8 +597,8 @@
   }
   
 ***************
-*** 1010,1020 ****
---- 1172,1205 ----
+*** 1299,1309 ****
+--- 1483,1516 ----
   	    }
   	    subqs2.clear();
   
@@ -622,22 +634,22 @@
   
   	    begin = i;
 ***************
-*** 1185,1190 ****
---- 1370,1380 ----
+*** 1520,1525 ****
+--- 1727,1737 ----
   void
-  Term::as_positional_cjk_term(Terms * terms) const
+  Term::as_positional_unbroken(Terms* terms) const
   {
-+  #ifdef HAVE_SCWS
++ #ifdef HAVE_SCWS
 +     // Add SCWS term only
 +     Term * c = new Term(state, name, field_info, unstemmed, stem, pos);
 +     terms->add_positional_term(c);
 + #else
-      // Add each individual CJK character to the phrase.
-      string t;
-      for (Utf8Iterator it(name); it != Utf8Iterator(); ++it) {
+  #ifdef USE_ICU
+      if (state->flags & QueryParser::FLAG_WORD_BREAKS) {
+  	for (WordIterator tk(name); tk != WordIterator(); ++tk) {
 ***************
-*** 1193,1198 ****
---- 1383,1389 ----
+*** 1539,1544 ****
+--- 1751,1757 ----
   	terms->add_positional_term(c);
   	t.resize(0);
       }
@@ -646,8 +658,8 @@
       // FIXME: we want to add the n-grams as filters too for efficiency.
   
 ***************
-*** 3007,3012 ****
---- 3198,3228 ----
+*** 3413,3418 ****
+--- 3626,3656 ----
   
       yyParser parser;
   
@@ -680,25 +692,25 @@
   main_lex_loop:
       enum {
 ***************
-*** 3419,3424 ****
---- 3635,3645 ----
-  	    if (stem_term != STEM_NONE) {
-  		if (stemmer.is_none()) {
+*** 3873,3878 ****
+--- 4111,4121 ----
+  		} else if (first_wildcard != string::npos ||
+  			   edit_distance != NO_EDIT_DISTANCE) {
   		    stem_term = STEM_NONE;
 + #ifdef HAVE_SCWS
-+ 		} else if (is_cjk_term) {
-+ 		    // Don't stem CJK terms.
++ 		} else if (needs_word_break) {
++ 		    // Don't stem terms segmented by scws as non-english.
 + 		    stem_term = STEM_NONE;
 + #endif
   		} else if (stem_term == STEM_SOME ||
   			   stem_term == STEM_SOME_FULL_POS) {
-  		    if (!should_stem(unstemmed_term) ||
+  		    if (!should_stem(unstemmed_term, state)) {
 ***************
-*** 3433,3438 ****
---- 3654,3675 ----
-  				       unstemmed_term, stem_term, term_pos++);
+*** 3913,3918 ****
+--- 4156,4175 ----
+  	    }
   
-  	    if (is_cjk_term) {
+  	    if (needs_word_break) {
 + #ifdef HAVE_SCWS
 + 		if (stopper.get() && (*stopper)(unstemmed_term)) {
 + 		    delete term_obj;
@@ -712,15 +724,13 @@
 + 			term_obj->multi.push_back(string(qptr + rcur->off, rcur->len));
 + 		    rcur = rcur->next;
 + 		}
-+ 		if (mode == IN_GROUP || mode == IN_GROUP2)
-+ 		    mode = DEFAULT;
 + #endif
-  		Parse(&parser, CJKTERM, term_obj, &state);
-  		if (it == end) break;
-  		continue;
+  		Parse(&parser, UNBROKEN_WORDS, term_obj, &state);
+  		// Drop out of IN_GROUP mode.
+  		if (mode == IN_GROUP || mode == IN_GROUP2)
 ***************
-*** 3562,3567 ****
---- 3799,3811 ----
+*** 4027,4032 ****
+--- 4284,4296 ----
   	}
       }
   done:
@@ -734,11 +744,11 @@
       if (!state.error) {
   	// Implicitly close any unclosed quotes.
   	if (mode == IN_QUOTES || mode == IN_PREFIXED_QUOTES)
-*** xapian-core-1.4.20/queryparser/termgenerator.cc	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/queryparser/termgenerator.cc	2022-08-11 20:04:40.000000000 +0800
+*** xapian-core-2.0.0/queryparser/termgenerator.cc	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/queryparser/termgenerator.cc	2026-12-17 07:54:57.283191469 -0800
 ***************
-*** 79,84 ****
---- 79,116 ----
+*** 78,83 ****
+--- 78,115 ----
       internal->db = db;
   }
   
@@ -777,11 +787,11 @@
   TermGenerator::flags
   TermGenerator::set_flags(flags toggle, flags mask)
   {
-*** xapian-core-1.4.20/queryparser/termgenerator_internal.cc	2022-07-04 13:59:40.000000000 +0800
---- xapian-core-scws-1.4.20/queryparser/termgenerator_internal.cc	2022-08-11 20:14:49.000000000 +0800
+*** xapian-core-2.0.0/queryparser/termgenerator_internal.cc	2026-03-16 16:16:24.000000000 -0700
+--- xapian-core-scws-2.0.0/queryparser/termgenerator_internal.cc	2026-12-17 08:04:00.472612497 -0800
 ***************
-*** 246,251 ****
---- 246,321 ----
+*** 284,289 ****
+--- 284,359 ----
       }
   }
   
@@ -801,7 +811,7 @@
 + 	    iterm.assign(text + cur->off, cur->len);
 + 	    if (Unicode::is_wordchar(*iterm)) {
 + 		term = Unicode::tolower(string(text + cur->off, cur->len));
-+ 		bool is_cjk_term = CJK::codepoint_is_cjk(*iterm);
++ 		bool is_cjk_term = is_unbroken_script(*iterm);
 + 		/// keep same termpos in multi-scws
 + 		if (with_positions) {
 + 		    if ((cur->off + cur->len) <= last_endpos) --pos;
@@ -857,18 +867,19 @@
 + 
   void
   TermGenerator::Internal::index_text(Utf8Iterator itor, termcount wdf_inc,
-  				    const string & prefix, bool with_positions)
+  				    string_view prefix, bool with_positions)
 ***************
-*** 259,264 ****
---- 329,346 ----
-  	current_stop_mode = stop_mode;
-      }
+*** 322,327 ****
+--- 392,410 ----
+      prefixed_stemmed_term.append(prefix);
+      auto prefixed_stemmed_size = prefixed_stemmed_term.size();
   
 + #ifdef HAVE_SCWS
++     (void)break_flags;
 +     if (scws == NULL)
 + 	load_scws(NULL, false, 0);
 +     parse_terms_scws(itor, scws, cur_pos, with_positions,
-+ 	[=
++ 	[=, &prefixed_term, &prefixed_stemmed_term
 + #if __cplusplus >= 201907L
 + // C++20 no longer supports implicit `this` in lambdas but older C++ versions
 + // don't allow `this` here.
@@ -876,23 +887,40 @@
 + #endif
 + 	](const string & term, bool positional, bool is_cjk_term, const Utf8Iterator &) {
 + #else
-      parse_terms(itor, cjk_ngram, with_positions,
-  	[=
+      parse_terms(itor, break_flags, with_positions,
+  	[=, &prefixed_term, &prefixed_stemmed_term
   #if __cplusplus >= 201907L
 ***************
-*** 267,272 ****
---- 349,355 ----
+*** 330,335 ****
+--- 413,419 ----
   	, this
   #endif
-  	](const string & term, bool positional, const Utf8Iterator &) {
+  	](const string & term, bool positional, size_t) {
 + #endif /* HAVE_SCWS */
   	    if (term.size() > max_word_length) return true;
   
   	    if (current_stop_mode == TermGenerator::STOP_ALL &&
 ***************
-*** 284,289 ****
---- 367,376 ----
-  		}
+*** 342,348 ****
+--- 426,439 ----
+  		strategy == TermGenerator::STEM_SOME_FULL_POS) {
+  		prefixed_term.append(term);
+  		if (positional) {
++ #ifdef HAVE_SCWS
++ 		    // parse_terms_scws() steps cur_pos back to keep the same termpos
++ 		    // for multi-segmented terms, which wraps around on the first term
++ 		    // (0 - 1) and is restored by the ++cur_pos below, as in 1.4.x.
++ 		    if (rare(cur_pos >= pos_limit && cur_pos != termpos(-1)))
++ #else
+  		    if (rare(cur_pos >= pos_limit))
++ #endif
+  			throw Xapian::RangeError("termpos limit exceeded");
+  		    doc.add_posting(prefixed_term, ++cur_pos, wdf_inc);
+  		} else {
+***************
+*** 351,356 ****
+--- 442,451 ----
+  		prefixed_term.resize(prefix_size);
   	    }
   
 + #ifdef HAVE_SCWS
@@ -901,4 +929,18 @@
 + #endif
   	    // MSVC seems to need "this->" on member variables in this
   	    // situation.
-  	    if ((this->flags & FLAG_SPELLING) && prefix.empty())
+  	    if ((this->flags & FLAG_SPELLING) && prefix_size == 0)
+***************
+*** 376,382 ****
+--- 471,481 ----
+  	    prefixed_stemmed_term.append(stem);
+  	    if (strategy != TermGenerator::STEM_SOME && positional) {
+  		if (strategy != TermGenerator::STEM_SOME_FULL_POS) {
++ #ifdef HAVE_SCWS
++ 		    if (rare(cur_pos >= pos_limit && cur_pos != termpos(-1)))
++ #else
+  		    if (rare(cur_pos >= pos_limit))
++ #endif
+  			throw Xapian::RangeError("termpos limit exceeded");
+  		    ++cur_pos;
+  		}

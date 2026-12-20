@@ -309,6 +309,18 @@ static void db_commit_check()
 				continue;
 			}
 
+			// hard limit of concurrent import processes.
+			// Small/forced requests are allowed to exceed MAX_IMPORT_NUM (see below), but they must be
+			// limited too, otherwise a server with lots of projects will fork one import process for
+			// each of them at the same time: on idle time (small requests), or after restart (the
+			// first commit of every db is forced). Nothing more can be started in this check, the
+			// rest keep their flag & data, and will be committed in the following checks.
+			if (import_num >= MAX_IMPORT_NUM_HARD) {
+				log_notice("server is too busy to commit more (IMPORT_NUM:%d, NEXT_DB:%s.%s, COUNT:%d)",
+						import_num, user->name, db->name, db->count);
+				return;
+			}
+
 			// allow to submit small/forced request
 			if (import_num >= MAX_IMPORT_NUM && db->count > MIN_COMMIT_COUNT
 					&& !(db->flag & XS_DBF_FORCE_COMMIT)) {

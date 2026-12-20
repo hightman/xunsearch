@@ -23,5 +23,9 @@ $index->update($doc);
 $index->closeBuffer(); // 关闭缓冲区，必须和 openBuffer 成对使用
 ~~~
 
+缓冲区打开期间调用 [XSIndex::incr]，同一文档、同一字段的多次累加会先在本地合并成一次，
+在其它操作进入缓冲区之前或关闭缓冲区时一并写出，先后顺序不变。
+所以批量提交点击数时，直接对每次点击调用 `incr` 即可，不需要自己先汇总。
+
 <div class="revision">$Id$</div>
 

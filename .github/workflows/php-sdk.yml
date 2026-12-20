@@ -1,0 +1,54 @@
+name: PHP SDK
+
+on:
+  push:
+    paths:
+      - 'sdk/php/**'
+      - '.github/workflows/php-sdk.yml'
+  pull_request:
+    paths:
+      - 'sdk/php/**'
+      - '.github/workflows/php-sdk.yml'
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 连接类 (lib/XSServer.class.php) 用到 PHP 8.6 的语法, 更低版本无法加载
+        php: ['8.6']
+    defaults:
+      run:
+        working-directory: sdk/php
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, iconv, sockets
+          ini-values: error_reporting=-1, display_errors=stderr
+          coverage: none
+
+      # 语法检查，编译期的弃用提示（如隐式可空参数）也算失败；dev/ 是文档构建工具，不随包发布
+      - name: Lint
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            out=$(php -l "$f" 2>&1) || status=1
+            if echo "$out" | grep -qE 'Deprecated|Parse error|Fatal error'; then
+              echo "$out"; status=1
+            fi
+          done < <(find lib util wrapper tests/smoke -name '*.php' -print0)
+          for f in util/xs util/skel/*.php.in; do
+            out=$(php -l "$f" 2>&1) || { echo "$out"; status=1; }
+          done
+          exit $status
+
+      # 冒烟测试：模拟服务端 + E_ALL 下走一遍主要 API
+      - name: Smoke test
+        run: |
+          php tests/smoke/mock-server.php 28383 28384 &
+          php tests/smoke/run.php

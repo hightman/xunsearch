@@ -428,8 +428,9 @@ static int conn_zcmd_first(XS_CONN *conn)
 				CONN_FD(), conn->user->name, conn->user->home, conn->rcv_size, conn->flag);
 		// db list
 		len += sprintf(&buf[len], "DBS:");
-		for (db = conn->user->db; db != NULL; db = db->next) {
-			len += sprintf(&buf[len], " [%s] ->", db->name);
+		for (db = conn->user->db; db != NULL && len < (sizeof(buf) - 512); db = db->next) {
+			int n = snprintf(&buf[len], 256, " [%s] ->", db->name);
+			len += n > 255 ? 255 : n;
 		}
 		len += sprintf(&buf[len], " [NULL]\nCMDS:\n");
 		// cmd list

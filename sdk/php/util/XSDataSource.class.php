@@ -130,6 +130,7 @@ class XSDatabaseDataSource extends XSDataSource
 
 	private $sql, $offset, $limit;
 	private $db; /* @var $db XSDatabase */
+	private $key, $lastKey;
 
 	/**
 	 * 返回数据库输出字符集
@@ -180,8 +181,19 @@ class XSDatabaseDataSource extends XSDataSource
 		$this->db->connect($param);
 
 		// set SQL & parse limit/offset
+		// arg 可以是 SQL 字符串, 也可以是 array('sql' => ..., 'key' => 按其翻页的整数键字段名)
 		$this->limit = $this->offset = 0;
+		$this->key = $this->lastKey = null;
 		$sql = $this->arg;
+		if (is_array($sql)) {
+			if (isset($sql['key']) && $sql['key'] !== '') {
+				if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $sql['key'])) {
+					throw new XSException('Invalid key field name for paging: ' . $sql['key']);
+				}
+				$this->key = $sql['key'];
+			}
+			$sql = isset($sql['sql']) ? $sql['sql'] : '';
+		}
 		if (empty($sql)) {
 			if (!isset($param['table'])) {
 				throw new XSException('Not specified any query SQL or db table');
@@ -201,7 +213,18 @@ class XSDatabaseDataSource extends XSDataSource
 		}
 
 		$this->sql = $sql;
-		if ($this->limit == 0) {
+		if ($this->key !== null) {
+			// 按键翻页: 不需要事先 COUNT, 取到空批次为止; SQL 自带的 LIMIT 仍作为总条数上限
+			if ($this->offset != 0) {
+				throw new XSException('OFFSET is not supported when paging by key field');
+			}
+			if (preg_match('/\sorder\s+by\s/i', $sql)) {
+				throw new XSException('ORDER BY is not allowed in SQL when paging by key field');
+			}
+			if ($this->limit == 0) {
+				$this->limit = PHP_INT_MAX;
+			}
+		} elseif ($this->limit == 0) {
 			$sql = preg_replace('/SELECT\s+.+?\sFROM\s/is', 'SELECT COUNT(*) AS count FROM ', $sql);
 			$res = $this->db->query1($sql);
 			$this->limit = $res['count'] - $this->offset;
@@ -222,10 +245,46 @@ class XSDatabaseDataSource extends XSDataSource
 		if ($this->limit <= 0) {
 			return false;
 		}
+		if ($this->key !== null) {
+			return $this->getDataListByKey();
+		}
 		$sql = $this->sql . ' LIMIT ' . min(self::PLIMIT, $this->limit) . ' OFFSET ' . $this->offset;
 		$this->limit -= self::PLIMIT;
 		$this->offset += self::PLIMIT;
 		return $this->db->query($sql);
+	}
+
+	/**
+	 * 按键字段翻页返回一批数据
+	 * OFFSET 翻页每次都要扫过前面所有行, 数据量大时越翻越慢; 这里改为每批只取键值大于上一批最大值的行,
+	 * 要求键字段是结果集中唯一且非空的整数列 (通常是自增主键), 并且有索引。
+	 * @return 结果数组, 没有更多数据时返回 false
+	 */
+	private function getDataListByKey()
+	{
+		$num = min(self::PLIMIT, $this->limit);
+		$sql = 'SELECT * FROM (' . $this->sql . ') xs_src';
+		if ($this->lastKey !== null) {
+			$sql .= ' WHERE xs_src.' . $this->key . ' > ' . $this->lastKey;
+		}
+		$sql .= ' ORDER BY xs_src.' . $this->key . ' ASC LIMIT ' . $num;
+		$rows = $this->db->query($sql);
+		if (!is_array($rows) || count($rows) === 0) {
+			$this->limit = 0;
+			return false;
+		}
+		$last = $rows[count($rows) - 1];
+		if (!isset($last[$this->key])) {
+			throw new XSException('Key field `' . $this->key . '\' not found (or is NULL) in the result of SQL');
+		}
+		$last = (string) $last[$this->key];
+		if (!preg_match('/^-?[0-9]+$/', $last)) {
+			throw new XSException('Key field `' . $this->key . '\' for paging must be an integer, got: ' . $last);
+		}
+		$this->lastKey = $last;
+		// 不足一批说明已经取完, 省掉最后一次空查询
+		$this->limit = count($rows) < $num ? 0 : $this->limit - count($rows);
+		return $rows;
 	}
 
 	/**
@@ -234,21 +293,13 @@ class XSDatabaseDataSource extends XSDataSource
 	private static function getDriverName($scheme)
 	{
 		$name = strtr(strtolower($scheme), '.-', '__');
-		if ($name == 'mysql' && !function_exists('mysql_connect')) {
-			if (class_exists('mysqli')) {
-				$name = 'mysqli';
-			} elseif (extension_loaded('pdo_mysql')) {
-				$name = 'pdo_mysql';
-			}
+		// mysql_* 与 sqlite_* 扩展已在 PHP 7.0 / 5.4 移除, mysql:// 与 sqlite:// 分别映射到 mysqli 与 sqlite3
+		if ($name === 'mysql') {
+			$name = class_exists('mysqli') ? 'mysqli' : 'pdo_mysql';
+		} elseif ($name === 'sqlite') {
+			$name = 'sqlite3';
 		}
-		if ($name == 'sqlite' && !function_exists('sqlite_open')) {
-			if (class_exists('sqlite3')) {
-				$name = 'sqlite3';
-			} elseif (extension_loaded('pdo_sqlite')) {
-				$name = 'pdo_sqlite';
-			}
-		}
-		if ($name == 'sqlite3' && !class_exists('sqlite3') && extension_loaded('pdo_sqlite')) {
+		if ($name === 'sqlite3' && !class_exists('SQLite3')) {
 			$name = 'pdo_sqlite';
 		}
 		if (substr($name, 0, 4) != 'pdo_' && extension_loaded('pdo_' . $name)) {
@@ -362,7 +413,7 @@ class XSJsonDataSource extends XSDataSource
  */
 class XSCsvDataSource extends XSDataSource
 {
-	private $delim = ',', $line;
+	private $delim = ',', $line, $fd;
 	public $invalidLines = 0;
 
 	protected function init()
@@ -391,7 +442,7 @@ class XSCsvDataSource extends XSDataSource
 
 	protected function getDataList()
 	{
-		if (($item = fgetcsv($this->fd, 0, $this->delim)) === false) {
+		if (($item = fgetcsv($this->fd, 0, $this->delim, '"', '\\')) === false) {
 			if ($this->inCli) {
 				echo "INFO: reach end of file or error occured, total lines: " . $this->line . "\n";
 			}
@@ -458,85 +509,6 @@ abstract class XSDatabase
 		$sql .= ' LIMIT 1';
 		$res = $this->query($sql);
 		return (is_array($res) && isset($res[0])) ? $res[0] : false;
-	}
-}
-
-/**
- * 使用传统 MySQL 扩展
- * 
- * @author hightman <hightman@twomice.net>
- * @version 1.0.0
- * @package XS.util.db   
- */
-class XSDatabaseMySQL extends XSDatabase
-{
-	private $link;
-
-	/**
-	 * 连接数据库
-	 * @param array $param 连接参数, 包含: user,pass,host,table,dbname ...
-	 */
-	public function connect($param)
-	{
-		$host = isset($param['host']) ? $param['host'] : ini_get('mysql.default_host');
-		$host .= (isset($param['port']) && $param['port'] != 3306) ? ':' . $param['port'] : '';
-		$user = isset($param['user']) ? $param['user'] : ini_get('mysql.default_user');
-		$pass = isset($param['pass']) ? $param['pass'] : ini_get('mysql.default_pw');
-		if (($this->link = mysql_connect($host, $user, $pass)) === false) {
-			throw new XSException("Can not connect to mysql server: '$user@$host'");
-		}
-		if (!mysql_select_db($param['dbname'], $this->link)) {
-			$this->close();
-			throw new XSException("Can not switch to database name: '{$param['dbname']}'");
-		}
-		$this->setUtf8();
-	}
-
-	/**
-	 * 关闭数据库连接
-	 */
-	public function close()
-	{
-		if ($this->link) {
-			mysql_close($this->link);
-			$this->link = null;
-		}
-	}
-
-	/**
-	 * 执行 SQL 语句查询
-	 * @param string $sql 要执行的 SQL 语句	 
-	 * @return mixed
-	 */
-	public function query($sql)
-	{
-		//echo "[DEBUG] SQL: $sql\n";
-		$res = mysql_query($sql, $this->link);
-		if ($res === false) {
-			throw new XSException('MySQL ERROR(#' . mysql_errno($this->link) . '): ' . mysql_error($this->link));
-		}
-		if (!is_resource($res)) {
-			$ret = $res;
-		} else {
-			$ret = array();
-			while ($tmp = mysql_fetch_assoc($res)) {
-				$ret[] = $tmp;
-			}
-			mysql_free_result($res);
-		}
-		return $ret;
-	}
-
-	/**
-	 * 将输出字符集设置为 UTF-8
-	 * @return bool MySQL 自 4.1.0 起支持字符集
-	 */
-	public function setUtf8()
-	{
-		if (version_compare(mysql_get_server_info($this->link), '4.1.0', '>=')) {
-			return @mysql_query("SET NAMES utf8", $this->link);
-		}
-		return false;
 	}
 }
 
@@ -624,11 +596,22 @@ class XSDatabaseMySQLI extends XSDatabase
 		$user = isset($param['user']) ? $param['user'] : ini_get('mysqli.default_user');
 		$pass = isset($param['pass']) ? $param['pass'] : ini_get('mysqli.default_pw');
 		$port = isset($param['port']) ? $param['port'] : ini_get('mysqli.default_port');
-		$this->obj = new mysqli($host, $user, $pass, '', $port);
-		if ($this->obj->connect_error) {
-			throw new XSException("Can not connect to mysql server: '$user@$host'");
+		// PHP 8.1 起 mysqli 默认抛 mysqli_sql_exception, 旧版默认返回 false 并告警, 两种情况都转成 XSException
+		// (不调用 mysqli_report(), 以免改动进程内其它 mysqli 连接的行为)
+		try {
+			$this->obj = @new mysqli($host, $user, $pass, '', $port);
+		} catch (mysqli_sql_exception $e) {
+			throw new XSException("Can not connect to mysql server: '$user@$host' (" . $e->getMessage() . ')', $e->getCode());
 		}
-		if (!$this->obj->select_db($param['dbname'])) {
+		if ($this->obj->connect_error) {
+			throw new XSException("Can not connect to mysql server: '$user@$host' (" . $this->obj->connect_error . ')', $this->obj->connect_errno);
+		}
+		try {
+			$ok = $this->obj->select_db($param['dbname']);
+		} catch (mysqli_sql_exception $e) {
+			$ok = false;
+		}
+		if (!$ok) {
 			$this->close();
 			throw new XSException("Can not switch to database name: '{$param['dbname']}'");
 		}
@@ -654,9 +637,13 @@ class XSDatabaseMySQLI extends XSDatabase
 	public function query($sql)
 	{
 		//echo "[DEBUG] SQL: $sql\n";
-		$res = $this->obj->query($sql);
+		try {
+			$res = $this->obj->query($sql);
+		} catch (mysqli_sql_exception $e) {
+			throw new XSException('MySQL ERROR(#' . $e->getCode() . '): ' . $e->getMessage(), $e->getCode());
+		}
 		if ($res === false) {
-			throw new XSException('MySQL ERROR(#' . $this->obj->error . '): ' . $this->obj->errno);
+			throw new XSException('MySQL ERROR(#' . $this->obj->errno . '): ' . $this->obj->error, $this->obj->errno);
 		}
 		if (!is_object($res)) {
 			$ret = $res;
@@ -676,65 +663,19 @@ class XSDatabaseMySQLI extends XSDatabase
 	 */
 	public function setUtf8()
 	{
-		$this->obj->set_charset('utf8');
-		return true;
-	}
-}
-
-/**
- * 使用传统的 SQLite 扩展
- * 
- * @author hightman <hightman@twomice.net>
- * @version 1.0.0
- * @package XS.util.db  
- */
-class XSDatabaseSQLite extends XSDatabase
-{
-	private $link;
-
-	/**
-	 * 打开数据库
-	 * @param array $param 连接参数, 包含: path
-	 */
-	public function connect($param)
-	{
-		if (($this->link = sqlite_open($param['path'])) === false) {
-			throw new XSException("Can not open sqlite file: '{$param['path']}'");
-		}
-	}
-
-	/**
-	 * 关闭数据库
-	 */
-	public function close()
-	{
-		if ($this->link) {
-			sqlite_close($this->link);
-			$this->link = null;
-		}
-	}
-
-	/**
-	 * 执行 SQL 语句查询
-	 * @param string $sql 要执行的 SQL 语句	 
-	 * @return mixed
-	 */
-	public function query($sql)
-	{
-		//echo "[DEBUG] SQL: $sql\n";
-		$res = sqlite_query($this->link, $sql);
-		if ($res === false) {
-			throw new XSException('SQLITE ERROR: ' . sqlite_error_string($this->link));
-		}
-		if (!is_resource($res)) {
-			$ret = $res;
-		} else {
-			$ret = array();
-			while ($tmp = sqlite_fetch_array($res, SQLITE_ASSOC)) {
-				$ret[] = $tmp;
+		// 优先使用 utf8mb4, 否则 4 字节字符 (emoji、部分生僻字) 会被截断或变成问号; 很旧的服务端不支持时退回 utf8
+		try {
+			if ($this->obj->set_charset('utf8mb4')) {
+				return true;
 			}
+		} catch (mysqli_sql_exception $e) {
+			// fall back to utf8
 		}
-		return $ret;
+		try {
+			return (bool) $this->obj->set_charset('utf8');
+		} catch (mysqli_sql_exception $e) {
+			throw new XSException('MySQL ERROR(#' . $e->getCode() . '): ' . $e->getMessage(), $e->getCode());
+		}
 	}
 }
 
@@ -781,7 +722,12 @@ class XSDatabaseSQLite3 extends XSDatabase
 	public function query($sql)
 	{
 		//echo "[DEBUG] SQL: $sql\n";
-		$res = $this->obj->query($sql);
+		// 出错时旧版只告警并返回 false, 开启 enableExceptions 后则抛异常, 统一转成 XSException
+		try {
+			$res = @$this->obj->query($sql);
+		} catch (Exception $e) {
+			throw new XSException('SQLITE3 ERROR: ' . $e->getMessage(), $e->getCode());
+		}
 		if ($res === false) {
 			throw new XSException('SQLITE3 ERROR(#' . $this->obj->lastErrorCode() . '): ' . $this->obj->lastErrorMsg());
 		}
@@ -822,6 +768,8 @@ abstract class XSDatabasePDO extends XSDatabase
 		$pass = isset($param['pass']) ? $param['pass'] : '';
 		try {
 			$this->obj = new PDO($dsn, $user, $pass);
+			// PHP 8.0 起 PDO 默认 ERRMODE_EXCEPTION，改回静默以沿用 query() 中按返回值判断的逻辑
+			$this->obj->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);
 		} catch (PDOException $e) {
 			throw new XSException($e->getMessage());
 		}
@@ -890,8 +838,15 @@ class XSDatabasePDO_MySQL extends XSDatabasePDO
 	 */
 	public function setUtf8()
 	{
-		// BUGFIXED: 此处应为不带引号的 utf8
-		return $this->obj->prepare("SET NAMES utf8")->execute();
+		// 优先使用 utf8mb4 (支持 4 字节字符), 服务端不支持时退回 utf8; 字符集名不带引号
+		try {
+			if ($this->obj->exec('SET NAMES utf8mb4') !== false) {
+				return true;
+			}
+		} catch (PDOException $e) {
+			// fall back to utf8
+		}
+		return $this->obj->exec('SET NAMES utf8') !== false;
 	}
 }
 

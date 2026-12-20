@@ -2,3 +2,5 @@ Xunsearch PHP-SDK  修改日志
 ==========================
 $Id$
 
+按版本整理的主要变动见 guide/start.changelog.txt（在线文档的 “最新主要变动” 一节），
+完整记录见 git 提交日志。

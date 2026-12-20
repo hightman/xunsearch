@@ -26,13 +26,42 @@ error_reporting(E_ALL ^ E_NOTICE);
 $eu = '';
 $__ = array('q', 'm', 'f', 's', 'p', 'ie', 'oe', 'syn', 'xml');
 foreach ($__ as $_) {
-	$$_ = isset($_GET[$_]) ? $_GET[$_] : '';
+	// 只接受字符串，?q[]=x 这类数组参数在 PHP 8 下会让字符串函数抛 TypeError
+	$$_ = (isset($_GET[$_]) && is_string($_GET[$_])) ? $_GET[$_] : '';
+}
+// 字段名、排序方式只允许简单标识符：它们会拼成变量名和链接
+$f = preg_match('/^\w+\z/', $f) ? $f : '';
+$s = preg_match('/^\w+\z/', $s) ? $s : '';
+$m = $m === 'yes' ? 'yes' : '';
+$syn = $syn === 'yes' ? 'yes' : '';
+// 编码名必须是 mbstring 认识的（含 gbk、gb2312 这类别名），否则 PHP 8 起 mb_convert_encoding() 抛 ValueError
+function xs_valid_encoding($enc)
+{
+	if (!preg_match('/^[\w-]+\z/', $enc)) {
+		return false;
+	}
+	if (!function_exists('mb_convert_encoding')) {
+		return true;
+	}
+	try {
+		// PHP 7 对未知编码告警并返回 false，PHP 8 抛 ValueError（继承自 Error）
+		return @mb_convert_encoding('', 'UTF-8', $enc) !== false;
+	} catch (Error $e) {
+		return false;
+	} catch (Exception $e) {
+		return false;
+	}
+}
+foreach (array('ie', 'oe') as $_) {
+	if ($$_ !== '' && !xs_valid_encoding($$_)) {
+		$$_ = '';
+	}
 }
 
 // input encoding
 if (!empty($ie) && !empty($q) && strcasecmp($ie, '@charset@')) {
-	$q = XS::convert($q, $cs, $ie);
-	$eu .= '&ie=' . $ie;
+	$q = XS::convert($q, '@charset@', $ie);
+	$eu .= '&ie=' . urlencode($ie);
 }
 
 // output encoding
@@ -43,13 +72,13 @@ if (!empty($oe) && strcasecmp($oe, '@charset@')) {
 		return XS::convert($buf, $GLOBALS['oe'], '@charset@');
 	}
 	ob_start('xs_output_encoding');
-	$eu .= '&oe=' . $oe;
+	$eu .= '&oe=' . urlencode($oe);
 } else {
 	$oe = '@charset@';
 }
 
 // recheck request parameters
-$q = get_magic_quotes_gpc() ? stripslashes($q) : $q;
+// magic_quotes_gpc 已在 PHP 5.4 移除，get_magic_quotes_gpc() 已在 PHP 8.0 移除
 $f = empty($f) ? '_all' : $f;
 ${'m_check'} = ($m == 'yes' ? ' checked' : '');
 ${'syn_check'} = ($syn == 'yes' ? ' checked' : '');
@@ -57,7 +86,7 @@ ${'f_' . $f} = ' checked';
 ${'s_' . $s} = ' selected';
 
 // base url
-$bu = $_SERVER['SCRIPT_NAME'] . '?q=' . urlencode($q) . '&m=' . $m . '&f=' . $f . '&s=' . $s . $eu;
+$bu = htmlspecialchars($_SERVER['SCRIPT_NAME']) . '?q=' . urlencode($q) . '&m=' . $m . '&f=' . urlencode($f) . '&s=' . urlencode($s) . $eu;
 
 // other variable maybe used in tpl
 $count = $total = $search_cost = 0;
@@ -141,13 +170,13 @@ if ($xml === 'yes' && !empty($q)) {
 	echo "<?xml version=\"1.0\" encoding=\"$oe\" ?>\n";
 	echo "<xs:result count=\"$count\" total=\"$total\" cost=\"$total_cost\" xmlns:xs=\"http://www.xunsearch.com\">\n";
 	if ($error !== '') {
-		echo "  <error><![CDATA[" . $error . "]]></error>\n";
+		echo "  <error><![CDATA[" . str_replace(']]>', ']]]]><![CDATA[>', $error) . "]]></error>\n";
 	}
 	foreach ($docs as $doc) {
 		echo "  <doc index=\"" . $doc->rank() . "\" percent=\"" . $doc->percent() . "%\">\n";
 		foreach ($doc as $k => $v) {
 			echo "    <$k>";
-			echo is_numeric($v) ? $v : "\n      <![CDATA[" . $v . "]]>\n    ";
+			echo is_numeric($v) ? $v : "\n      <![CDATA[" . str_replace(']]>', ']]]]><![CDATA[>', is_array($v) ? implode(' ', $v) : (string) $v) . "]]>\n    ";
 			echo "</$k>\n";
 		}
 		echo "  </doc>\n";

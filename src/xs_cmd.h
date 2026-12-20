@@ -188,13 +188,13 @@ struct xs_import_hdr
 /**
  * Get the number of matched documents, cache enabled
  * NOTE: If you have to read the search results, use CMD_SEARCH_GET_RESULT instead.
- * arg2:default_op, blen:query_len, buf:query
+ * arg1:flag(CMD_SEARCH_COUNT_EXACT), arg2:default_op, blen:query_len, buf:query
  */
 #define	CMD_SEARCH_GET_TOTAL	65
 
 /**
  * Get matched search results
- * arg2:default_op, blen:query_len, buf:query
+ * arg1:flag(CMD_SEARCH_COUNT_EXACT), arg2:default_op, blen:query_len, buf:query
  * blen1:8, buf1:int(offset)+int(limit)
  */
 #define	CMD_SEARCH_GET_RESULT	66
@@ -546,10 +546,16 @@ struct xs_import_hdr
 // 8. special field flag
 #define	CMD_VALUE_FLAG_NUMERIC		0x80	// CMD_SEARCH_SET_CUT, CMD_DOC_VALUE
 #define	CMD_VALUE_NUMERIC(c)		((c).arg1 & CMD_VALUE_FLAG_NUMERIC)
+#define	CMD_VALUE_FLAG_INCR			0x40	// CMD_DOC_VALUE within CMD_INDEX_REQUEST_VALUES, add the number in buf to the old numeric value
+#define	CMD_VALUE_INCR(c)			((c).arg1 & CMD_VALUE_FLAG_INCR)
+#define	CMD_VALUE_FLAG_KEEP			0x20	// CMD_DOC_VALUE of update request or add request while rebuilding, keep the value of the old document and use buf only when there is no old one
+#define	CMD_VALUE_KEEP(c)			((c).arg1 & CMD_VALUE_FLAG_KEEP)
 
 // 9. request type
 #define	CMD_INDEX_REQUEST_ADD		0
 #define	CMD_INDEX_REQUEST_UPDATE	1
+#define	CMD_INDEX_REQUEST_VALUES	2	// only set or increase value slots of an existing document found by id term
+#define	CMD_INDEX_REQUEST_FIELD		3	// whole field operation on every document, arg2 is the target vno, buf is the source vno to copy from or empty to clear
 
 // 10. synonyms op
 #define	CMD_INDEX_SYNONYMS_ADD		0
@@ -559,6 +565,9 @@ struct xs_import_hdr
 #define CMD_SEARCH_MISC_SYN_SCALE		1
 #define CMD_SEARCH_MISC_MATCHED_TERM	2
 #define CMD_SEARCH_MISC_WEIGHT_SCHEME	3
+
+// 12. search count flag (arg1 of CMD_SEARCH_GET_TOTAL & CMD_SEARCH_GET_RESULT)
+#define	CMD_SEARCH_COUNT_EXACT		1
 
 /**
  * ----------------------------------

@@ -77,6 +77,23 @@ $xs = new \XS('demo');
 // 后面的代码就和官网上的指南一致了
 ```
 
+### 统计字段（1.6.0 起）
+
+点击数这类统计数字可以直接存在索引里。在项目配置文件里把字段类型设为 `counter`，然后：
+
+```php
+$index = $xs->index;
+$index->incr($id, 'hits');                        // 服务端累加 1
+$index->incr($id, array('hits' => 1, 'hits_week' => 1));
+$index->updateFields($id, array('hits' => 100));  // 直接改成指定的值
+$index->copyField('hits_week', 'hits_lweek');     // 全部文档: 上周 = 本周
+$index->resetField('hits_week');                  // 全部文档: 本周清空
+$xs->search->setMultiSort(array('hits' => false)); // 按点击数倒序
+```
+
+整条更新文档（`update`）和平滑重建索引时，统计字段自动保留原值。
+需要 1.6.0 或更高版本的服务端。详见指南 `doc/guide/index.update.txt`。
+
 ### Yii-1.x 用法
 
 这是对 xunsearch 的一个简单封装，使之更适合 yii-1.x 的用法习惯。首先，

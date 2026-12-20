@@ -11,6 +11,8 @@ $Id$
     chmod +x ./setup.sh
     ./setup.sh
     ~~~
+    也可以用 `--prefix=安装目录` 直接指定安装目录、用 `--jobs=N` 指定并行编译的进程数，
+    这样全程不需要交互。升级时索引数据不需要重建；服务端和 PHP-SDK 要一起升级，先升级服务端。
 
 2.  如果安装顺利完成后，请至安装目录启动或重新启动 xunsearch 的后台服务程序，
     请将 $prefix 替换为您的安装目录再执行以下代码：
@@ -59,9 +61,11 @@ xunsearch-full/
  |- README.md
  |- setup.sh
  \- packages/
-     |- xunsearch-1.x.y.tar.gz
-     |- libevent-1.x.y-stable.tar.gz
-     |- xapian-core-scws-1.x.y.tar.gz
+     |- xunsearch-1.x.y.tar.bz2
+     |- xunsearch-sdk-1.x.y.zip
+     |- libevent-2.x.y-stable.tar.bz2
+     |- xapian-core-scws-2.x.y.tar.bz2
+     |- libuuid-1.x.y.tar.bz2
      |- scws-1.x.y.tar.bz2
      \- scws-dict-chs-utf8.tar.bz2
 
@@ -76,6 +80,7 @@ Xunsearch 基于 GPL 许可证免费开源发布，附加要求是希望每一�
 软件包中包含的其它依赖或组件则保持其原有的方式授权，著作权也归原始作者所有。
 
 - libevent     BSD 协议
+- libuuid      BSD 协议
 - xapian-core  GPL 协议
 - scws-1.2.x   BSD 协议
 

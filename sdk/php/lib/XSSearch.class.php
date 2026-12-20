@@ -36,6 +36,11 @@ class XSSearch extends XSServer
 	const PAGE_SIZE = 10;
 	const LOG_DB = 'log_db';
 
+	/**
+	 * 项目配置 server.persistent = yes 时, 长连接在服务端的空闲保留秒数
+	 */
+	public const PERSISTENT_IDLE = 30;
+
 	private $_defaultOp = XS_CMD_QUERY_OP_AND;
 	private $_prefix, $_fieldSet, $_resetScheme = false;
 	private $_query, $_terms, $_count;
@@ -45,6 +50,7 @@ class XSSearch extends XSServer
 	private $_facets = array();
 	private $_limit = 0, $_offset = 0;
 	private $_charset = 'UTF-8';
+	private bool $_exactCount = false;
 
 	/**
 	 * 连接搜索服务端并初始化
@@ -52,12 +58,90 @@ class XSSearch extends XSServer
 	 * @param string $conn
 	 * @see XSServer::open
 	 */
-	public function open($conn)
+	#[\Override]
+	public function open(int|string $conn): void
 	{
 		parent::open($conn);
 		$this->_prefix = array();
 		$this->_fieldSet = false;
 		$this->_lastCount = false;
+	}
+
+	/**
+	 * 长连接在服务端的空闲保留秒数, 取自项目配置 server.persistent
+	 * 可设为 yes/true/on (即 {@link PERSISTENT_IDLE} 秒) 或具体秒数, 不设或为 0 则不使用长连接
+	 */
+	#[\Override]
+	protected function persistentIdle(): int
+	{
+		if (!$this->xs instanceof XS) {
+			return 0;
+		}
+		$value = strtolower(trim((string) ($this->xs->getConfig()['server.persistent'] ?? '')));
+		return match (true) {
+			in_array($value, ['yes', 'true', 'on'], true) => self::PERSISTENT_IDLE,
+			ctype_digit($value) => max(0, min((int) $value, 0xffff)),
+			default => 0,
+		};
+	}
+
+	/**
+	 * 连接后的握手
+	 * 长连接可能是本进程上个请求留下的, 这里一次往返完成: 调整空闲超时、切换项目、进入检索任务,
+	 * 并逐个核对应答. 任何一个不符都说明连接状态不可信, 抛出异常后由 {@link XSServer::open} 改用普通连接.
+	 *
+	 * 服务端行为 (实测 1.4.17):
+	 * - 默认空闲 5 秒即断开, 所以要先用 XS_CMD_TIMEOUT 调大
+	 * - 检索任务进行中 XS_CMD_USE 会返回 XS_CMD_ERR_WRONGPLACE, 借此识别"上个请求没正常结束"的连接
+	 * - 立刻用 XS_CMD_SEARCH_DB_TOTAL 进入检索任务, 保证之后的排序/过滤等静默指令都在任务内执行,
+	 *   随 {@link park} 的 XS_CMD_SEARCH_FINISH 一并清除, 不会留给下一个请求
+	 */
+	#[\Override]
+	protected function handshake(): void
+	{
+		if (!$this->_persistent || !$this->xs instanceof XS) {
+			parent::handshake();
+			return;
+		}
+		// 有未读数据或对端已关闭
+		if ($this->hasRespond()) {
+			throw new XSException('Stale persistent connection');
+		}
+		$name = $this->xs->getName();
+		$this->write(implode('', [
+			new XSCommand(['cmd' => XS_CMD_TIMEOUT, 'arg' => $this->persistentIdle()]),
+			new XSCommand(['cmd' => XS_CMD_USE, 'buf' => $name]),
+			new XSCommand(XS_CMD_SEARCH_DB_TOTAL),
+		]));
+		foreach ([XS_CMD_OK_TIMEOUT_SET, XS_CMD_OK_PROJECT, XS_CMD_OK_DB_TOTAL] as $expect) {
+			$res = $this->getRespond();
+			if ($res->cmd !== XS_CMD_OK || $res->getArg() !== $expect) {
+				throw new XSException('Unusable persistent connection {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}');
+			}
+		}
+		$this->_project = $name;
+	}
+
+	/**
+	 * 把长连接交还给服务端主循环, 以便本进程的下一个请求复用
+	 * XS_CMD_SEARCH_FINISH 会结束检索任务: 释放服务端工作线程, 并清除本次的全部查询状态.
+	 * 必须单独发送并等到应答 (实测: 紧跟其后的指令会被服务端搁置到下次有数据到达时才处理).
+	 */
+	#[\Override]
+	protected function park(): bool
+	{
+		try {
+			// 尚未发出的静默指令直接丢弃; 还有未读应答说明协议已错位
+			$this->_sendBuffer = '';
+			if ($this->hasRespond()) {
+				return false;
+			}
+			$this->write((string) new XSCommand(XS_CMD_SEARCH_FINISH));
+			$res = $this->getRespond();
+			return $res->cmd === XS_CMD_OK && $res->getArg() === XS_CMD_OK_FINISHED && !$this->hasRespond();
+		} catch (XSException) {
+			return false;
+		}
 	}
 
 	/**
@@ -84,6 +168,24 @@ class XSSearch extends XSServer
 	public function setFuzzy($value = true)
 	{
 		$this->_defaultOp = $value === true ? XS_CMD_QUERY_OP_OR : XS_CMD_QUERY_OP_AND;
+		return $this;
+	}
+
+	/**
+	 * 设置是否返回精确的匹配数量
+	 * 默认情况下 {@link count} 与 {@link getLastCount} 返回的是估算值, 数据量很小或翻到不同页时都可能有出入;
+	 * 开启后服务端会完整检查所有匹配文档, 结果是精确值, 但匹配文档很多的查询会明显变慢 (通常数倍), 请只在需要时开启。
+	 * 该设置在连接期间一直有效, 需要 1.5.1 及以上的服务端, 更早的服务端会忽略它并继续返回估算值。
+	 * @param bool $value 设为 true 表示精确计数, 设为 false 恢复为估算
+	 * @return XSSearch 返回对象本身以支持串接操作
+	 */
+	public function setExactCount($value = true)
+	{
+		$value = $value === true;
+		if ($value !== $this->_exactCount) {
+			$this->_exactCount = $value;
+			$this->_count = null;
+		}
 		return $this;
 	}
 
@@ -416,7 +518,7 @@ class XSSearch extends XSServer
 			$to = null;
 		}
 		if ($from !== null || $to !== null) {
-			if (strlen($from) > 255 || strlen($to) > 255) {
+			if (strlen((string) $from) > 255 || strlen((string) $to) > 255) {
 				throw new XSException('Value of range is too long');
 			}
 
@@ -605,7 +707,7 @@ class XSSearch extends XSServer
 	 * @param string $query 搜索语句, 若传入 null 使用默认语句, 调用后会还原默认排序方式
 	 *        如果搜索语句和最近一次 {@link search} 的语句一样, 请改用 {@link getLastCount} 以提升效率
 	 *        最大长度为 80 字节
-	 * @return int 匹配的搜索结果数量, 估算数值
+	 * @return int 匹配的搜索结果数量, 估算数值; 调用过 {@link setExactCount} 则为精确值
 	 */
 	public function count($query = null)
 	{
@@ -614,7 +716,7 @@ class XSSearch extends XSServer
 			return $this->_count;
 		}
 
-		$cmd = new XSCommand(XS_CMD_SEARCH_GET_TOTAL, 0, $this->_defaultOp, $query);
+		$cmd = new XSCommand(XS_CMD_SEARCH_GET_TOTAL, $this->_exactCount ? XS_CMD_SEARCH_COUNT_EXACT : 0, $this->_defaultOp, $query);
 		$res = $this->execCommand($cmd, XS_CMD_OK_SEARCH_TOTAL);
 		$ret = unpack('Icount', $res->buf);
 
@@ -641,7 +743,7 @@ class XSSearch extends XSServer
 		$page = pack('II', $this->_offset, $this->_limit > 0 ? $this->_limit : self::PAGE_SIZE);
 
 		// get result header
-		$cmd = new XSCommand(XS_CMD_SEARCH_GET_RESULT, 0, $this->_defaultOp, $query, $page);
+		$cmd = new XSCommand(XS_CMD_SEARCH_GET_RESULT, $this->_exactCount ? XS_CMD_SEARCH_COUNT_EXACT : 0, $this->_defaultOp, $query, $page);
 		$res = $this->execCommand($cmd, XS_CMD_OK_RESULT_BEGIN);
 		$tmp = unpack('Icount', $res->buf);
 		$this->_lastCount = $tmp['count'];
@@ -674,7 +776,7 @@ class XSSearch extends XSServer
 			} elseif ($res->cmd == XS_CMD_SEARCH_RESULT_FIELD) {
 				// fields of doc
 				if (isset($doc)) {
-					$name = isset($vnoes[$res->arg]) ? $vnoes[$res->arg] : $res->arg;
+					$name = isset($vnoes[$res->getArg()]) ? $vnoes[$res->getArg()] : $res->getArg();
 					$doc->setField($name, $res->buf);
 				}
 			} elseif ($res->cmd == XS_CMD_SEARCH_RESULT_MATCHED) {
@@ -682,11 +784,11 @@ class XSSearch extends XSServer
 				if (isset($doc)) {
 					$doc->setField('matched', explode(' ', $res->buf), true);
 				}
-			} elseif ($res->cmd == XS_CMD_OK && $res->arg == XS_CMD_OK_RESULT_END) {
+			} elseif ($res->cmd == XS_CMD_OK && $res->getArg() == XS_CMD_OK_RESULT_END) {
 				// got the end
 				break;
 			} else {
-				$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}';
+				$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}';
 				throw new XSException($msg);
 			}
 		}
@@ -706,7 +808,7 @@ class XSSearch extends XSServer
 	}
 
 	/**
-	 * 获取最近那次搜索的匹配总数估值
+	 * 获取最近那次搜索的匹配总数估值 (调用过 {@link setExactCount} 则为精确值)
 	 * @return int 匹配数据量, 如从未搜索则返回 false
 	 * @see search
 	 */
@@ -748,7 +850,7 @@ class XSSearch extends XSServer
 			$result = $this->search($type . ':1');
 			foreach ($result as $doc) /* @var $doc XSDocument */ {
 				$body = $doc->body;
-				$ret[$body] = $doc->f($type);
+				$ret[(string) $body] = $doc->f($type);
 			}
 			$this->restoreDb();
 		} catch (XSException $e) {
@@ -789,7 +891,7 @@ class XSSearch extends XSServer
 			foreach ($result as $doc) /* @var $doc XSDocument */ {
 				$doc->setCharset($this->_charset);
 				$body = $doc->body;
-				if (!strcasecmp($body, $query)) {
+				if ($body === null || !strcasecmp($body, $query)) {
 					continue;
 				}
 				$ret[] = $body;
@@ -831,12 +933,12 @@ class XSSearch extends XSServer
 				$res = $this->getRespond();
 				if ($res->cmd == XS_CMD_SEARCH_RESULT_FIELD) {
 					$ret[] = XS::convert($res->buf, $this->_charset, 'UTF-8');
-				} elseif ($res->cmd == XS_CMD_OK && $res->arg == XS_CMD_OK_RESULT_END) {
+				} elseif ($res->cmd == XS_CMD_OK && $res->getArg() == XS_CMD_OK_RESULT_END) {
 					// got the end
 					// echo "Parsed Query: " . $res->buf . "\n";
 					break;
 				} else {
-					$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->arg . '}';
+					$msg = 'Unexpected respond in search {CMD:' . $res->cmd . ', ARG:' . $res->getArg() . '}';
 					throw new XSException($msg);
 				}
 			}
@@ -945,7 +1047,7 @@ class XSSearch extends XSServer
 			$terms = $this->terms($query, false);
 		} else {
 			// 无结果、包含 OR、XOR、NOT/-、默认 fuzzy
-			$query = $this->_query;
+			$query = (string) $this->_query;
 			if (!$this->_lastCount || ($this->_defaultOp == XS_CMD_QUERY_OP_OR && strpos($query, ' '))
 				|| strpos($query, ' OR ') || strpos($query, ' NOT ') || strpos($query, ' XOR ')) {
 				return;

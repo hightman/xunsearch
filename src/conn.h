@@ -20,6 +20,7 @@ extern "C" {
 /* if there is no any IO data comming in 5sec, auto disconnect */
 #define	CONN_TIMEOUT		5
 #define	CONN_BUFSIZE		1024
+#define	CONN_SNDSIZE		16384		// send buffer, large enough to hold a page of search result
 
 /* simple macro for connection operator */
 #define	CONN_FD()			event_get_fd(&conn->ev)
@@ -48,7 +49,7 @@ typedef struct xs_conn
 	struct event ev; // socket fd event struct (libevent)
 	struct timeval tv; // timeout setting
 	char rcv_buf[CONN_BUFSIZE]; // buffer for network IO. recv
-	char snd_buf[CONN_BUFSIZE]; // buffer for network IO. send
+	char snd_buf[CONN_SNDSIZE]; // buffer for network IO. send
 	unsigned short rcv_size; // recv buffer size
 	unsigned short snd_size; // send buffer size
 	unsigned short flag; // some special flag for current connection
