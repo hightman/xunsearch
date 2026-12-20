@@ -11,6 +11,29 @@ $xs = new XS('demo');
 $index = $xs->index; // 索引对象来自 XS 的属性
 ~~~
 
+常用方法一览
+----------
+
+所有方法都返回索引对象自身，可以串接调用；所有操作都是异步的，提交后要等服务端处理才能搜到。
+
+- [XSIndex::add] `($doc)`：添加文档，不检查主键是否已存在。参见 [添加文档](index.add)
+- [XSIndex::update] `($doc, $add = false, $resetCounters = false)`：按主键更新文档，不存在则添加；统计字段默认沿用原值，第三个参数为 true 时才改写。参见 [更新、修改文档](index.update)
+- [XSIndex::updateFields] `($id, array $values)`：只改已有文档的若干字段值，不重新分词（1.6.0 起）。参见 [更新、修改文档](index.update)
+- [XSIndex::incr] `($id, $field, $delta = 1)`：由服务端给数值字段累加，`$field` 可以是 “字段 => 增量” 的数组（1.6.0 起）。参见 [更新、修改文档](index.update)
+- [XSIndex::resetField] `($field)`：把全部文档的某个字段清空（1.6.0 起）。参见 [更新、修改文档](index.update)
+- [XSIndex::copyField] `($from, $to)`：用一个字段的值覆盖另一个字段，对全部文档生效（1.6.0 起）。参见 [更新、修改文档](index.update)
+- [XSIndex::del] `($term, $field = null)`：按主键或按某个字段的索引词删除文档。参见 [删除文档](index.del)
+- [XSIndex::clean] `()`：清空索引，立即生效。参见 [清空索引](index.clean)
+- [XSIndex::beginRebuild] / [XSIndex::endRebuild] `()`：平滑重建索引。参见 [平滑重建索引](index.rebuild)
+- [XSIndex::openBuffer] `($size = 4)` / [XSIndex::closeBuffer] `()`：批量提交时使用的缓冲区。参见 [使用索引缓冲区](index.buffer)
+- [XSIndex::flushIndex] `()`：要求服务端尽快处理已提交的改动。参见 [索引概述](index.overview)
+- [XSIndex::setCustomDict] `($content)`：设置项目的自定义词库。参见 [自定义SCWS词库](index.dict)
+- [XSIndex::addSynonym] / [XSIndex::delSynonym]：增删同义词。参见 [同义词搜索功能](special.synonym)
+
+`updateFields`、`incr`、`resetField`、`copyField` 的限制是一样的：字段必须不建索引
+（`index = none`，或类型为 `counter`），不能是主键；`incr` 还要求是数值型字段。
+不满足时抛出 [XSException]。它们要求服务端是 1.6.0 或更高版本，第一次用到时会核对。
+
 关于索引对象的详细用法剖析请阅读后面的专题。
 
 <div class="revision">$Id$</div>

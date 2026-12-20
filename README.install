@@ -8,6 +8,24 @@ INSTALLATION of Xunsearch
 http://www.xunsearch.com/download/xunsearch-full-latest.tar.bz2
 
 
+升级
+----
+
+在完整安装包目录下再运行一次 setup.sh，安装目录填原来的目录，然后重启服务：
+
+```
+./setup.sh --prefix=/usr/local/xunsearch
+/usr/local/xunsearch/bin/xs-ctl.sh restart
+```
+
+- 索引数据不需要重建，1.4.x、1.5.x 的数据可以直接使用。
+- 服务端和 PHP-SDK 要一起升级，先升级服务端。安装目录下的 sdk/php 会随安装一起更新；
+  如果项目里另外放了一份 SDK，记得一并替换。
+- 升级到 1.6.0 时：新版 SDK 的统计字段、累加等功能要求服务端也是 1.6.0，第一次用到时会核对，
+  版本过低会抛出异常。仍在用旧版 SDK 的程序可以照常添加、更新、删除文档，不会影响统计字段的值。
+- 重启前最好等导入进程空闲（tmp/ 目录下没有 .snd 文件）；没处理完的队列会保留，重启后继续处理。
+
+
 Docker 方式安装服务端
 ---------------------
 

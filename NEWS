@@ -2,5 +2,20 @@ NEWS for Xunsearch
 ==================
 $Id$
 
+发布 1.6.0 版 (2026-12-19)
+-------------------------
+统计字段：点击数等统计数字可以直接存在索引里。新增字段类型 counter，以及
+XSIndex::updateFields（只改字段值）、incr（服务端累加）、resetField / copyField
+（整字段清零、覆盖）。整条更新文档和平滑重建索引时统计字段自动保留。
+需要同时升级服务端和 PHP-SDK，先升级服务端；索引数据不需要重建。
+
+发布 1.5.0 - 1.5.3 版 (2026-12-17)
+--------------------------------
+整合 xapian-core 2.0.0、libevent 2.1.12；PHP-SDK 要求 PHP 8.1 以上（1.5.0 - 1.5.2
+要求 PHP 8.6）；新增搜索长连接、精确计数 XSSearch::setExactCount、XS::close、
+索引工具 --sql-key；新增通讯协议说明 PROTOCOL.md。
+
+各版本的详细变动见 sdk/php/doc/guide/start.changelog.txt
+
 正式发布 1.0.0 版 (2011-09-01)
 ----------------------------

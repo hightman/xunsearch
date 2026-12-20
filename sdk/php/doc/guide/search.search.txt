@@ -55,6 +55,16 @@ $search->setMultiSort($sorts);
 > 排序默认也是按照字节序比较，对于数字型的字段请将字段类型设为 `numeric`。
 >
 > 为了兼容，您也可以把多字段排序的参数直接传递给 [XSSearch::setSort] 即可。
+
+自 1.6.0 起，点击数、热度这类数字可以设为 `counter` 类型的字段，由服务端累加，然后直接按它排序：
+
+~~~
+[php]
+$search->setMultiSort(array('hits' => false, 'chrono' => false));  // 点击数倒序，相同的再按时间倒序
+~~~
+
+没有值的文档在倒序时排在最后。累加之后要等服务端下一次提交，排序才会体现新的数值。
+用法和注意事项参见 [更新、修改文档](index.update)。
 >
 
 
