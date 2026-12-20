@@ -102,6 +102,7 @@ struct search_zarg
 
 	unsigned int parse_flag;
 	unsigned int db_total;
+	unsigned int db_rev; // sum of revisions of the active databases, changed by every commit
 	unsigned char cuts[XS_DATA_VNO + 1]; // 0x80(numeric)|(cut_len/10)
 	unsigned char facets[MAX_SEARCH_FACETS]; // facets earch record
 
@@ -140,6 +141,7 @@ struct cache_count
 	unsigned int total; // document total on caching
 	unsigned int count; // matched count
 	unsigned int lastid; // last docid
+	unsigned int rev; // database revision, total & lastid are not changed by value-only updates
 };
 
 #    define	C_LOCK_CACHE()		G_LOCK_CACHE(); conn->flag |= CONN_FLAG_CACHE_LOCKED
@@ -152,6 +154,7 @@ struct search_result
 	unsigned int total; // document total on caching
 	unsigned int count; // matched count
 	unsigned int lastid; // last docid
+	unsigned int rev; // database revision
 	struct result_doc doc[MAX_SEARCH_RESULT];
 #endif
 	unsigned int facets_len; // data length of facets result
@@ -877,6 +880,29 @@ static int zcmd_task_default(XS_CONN *conn)
 /**
  * fetch database for conn by name
  */
+/**
+ * Get revision of a single database, 0 on unsupported backend
+ */
+static inline unsigned int db_revision(Xapian::Database *db)
+{
+	try {
+		return (unsigned int) db->get_revision();
+	} catch (...) {
+		return 0;
+	}
+}
+
+/**
+ * Revision to validate a cached item.
+ * Value-only updates (counters) change neither doccount nor lastdocid, and they can not change the
+ * matched documents of a query unless it filters by value range or counts facets. So only these
+ * queries are bound to the revision, others keep their cache across value-only commits.
+ */
+static inline unsigned int cache_revision(struct search_zarg *zarg, const string &desc, bool facets)
+{
+	return (facets || desc.find("VALUE_") != string::npos) ? zarg->db_rev : 0;
+}
+
 static inline Xapian::Database *fetch_conn_database(XS_CONN *conn, const char *name)
 {
 	struct search_zarg *zarg = (struct search_zarg *) conn->zarg;
@@ -932,6 +958,7 @@ static int zcmd_task_set_db(XS_CONN *conn)
 		if (zarg->db == NULL || cmd->cmd == CMD_SEARCH_SET_DB) {
 			DELETE_PTR(zarg->db);
 			zarg->db = new Xapian::Database();
+			zarg->db_rev = 0;
 			if (name == DEFAULT_DB_NAME) {
 				conn->flag ^= CONN_FLAG_CH_DB;
 			}
@@ -945,9 +972,11 @@ static int zcmd_task_set_db(XS_CONN *conn)
 			Xapian::Database *dba = (Xapian::Database *) zarg_get_object(zarg, OTYPE_DB, DEFAULT_DB_NAME "_a");
 			if (dba != NULL) {
 				zarg->db->add_database(*dba);
+				zarg->db_rev += db_revision(dba);
 			}
 		}
 		zarg->db->add_database(*db);
+		zarg->db_rev += db_revision(db);
 
 		zarg->qp->set_database(*zarg->db);
 		DELETE_PTR(zarg->eq);
@@ -1001,12 +1030,14 @@ static int zcmd_task_get_total(XS_CONN *conn)
 		count = total;
 	} else {
 		int cache_flag = CACHE_NONE;
+		unsigned int cache_rev = 0;
 #ifdef HAVE_MEMORY_CACHE
 		char md5[33]; // KEY: MD5("Count for " +  user + ": " + query");
 
 		if (!(conn->flag & CONN_FLAG_CH_DB)) {
 			struct cache_count *cc;
 			string key = "Count for " + string(conn->user->name) + ": " + qq.get_description();
+			cache_rev = cache_revision(zarg, key, false);
 			if (exact) {
 				key += " Exact";
 			}
@@ -1021,7 +1052,7 @@ static int zcmd_task_get_total(XS_CONN *conn)
 
 			if (cc != NULL) {
 				cache_flag |= CACHE_FOUND;
-				if (cc->total != total || cc->lastid != zarg->db->get_lastdocid()) {
+				if (cc->total != total || cc->lastid != zarg->db->get_lastdocid() || cc->rev != cache_rev) {
 					log_debug_conn("search count cache expired (COUNT:%d, TOTAL:%u<>%u)",
 							count, cc->total, total);
 				} else {
@@ -1056,6 +1087,7 @@ static int zcmd_task_get_total(XS_CONN *conn)
 					cs.total = total;
 					cs.count = count;
 					cs.lastid = zarg->db->get_lastdocid();
+					cs.rev = cache_rev;
 					C_LOCK_CACHE();
 					mc_put(mc, md5, &cs, sizeof(cs));
 					C_UNLOCK_CACHE();
@@ -1083,6 +1115,7 @@ static int zcmd_task_get_result(XS_CONN *conn)
 	struct search_zarg *zarg = (struct search_zarg *) conn->zarg;
 	unsigned int off, limit, count, total;
 	int rc = CMD_RES_CONT, cache_flag = CACHE_NONE;
+	unsigned int cache_rev = 0;
 	struct search_result *cr = NULL;
 #ifdef HAVE_MEMORY_CACHE
 	char md5[33];
@@ -1173,6 +1206,7 @@ static int zcmd_task_get_result(XS_CONN *conn)
 	if ((off + limit) <= MAX_SEARCH_RESULT
 			&& !(conn->flag & (CONN_FLAG_CH_SORT | CONN_FLAG_CH_DB | CONN_FLAG_CH_COLLAPSE))) {
 		string key = "Result for " + string(conn->user->name) + ": " + qq.get_description();
+		cache_rev = cache_revision(zarg, key, facets[1] != '\0');
 		if (facets[1] != '\0') {
 			key += " Facets: " + string((const char *) facets);
 		}
@@ -1189,7 +1223,7 @@ static int zcmd_task_get_result(XS_CONN *conn)
 
 		if (cr != NULL) {
 			cache_flag |= CACHE_FOUND;
-			if (cr->total != total || cr->lastid != zarg->db->get_lastdocid()) {
+			if (cr->total != total || cr->lastid != zarg->db->get_lastdocid() || cr->rev != cache_rev) {
 				log_debug_conn("search result cache expired (COUNT:%d, TOTAL:%u<>%u)",
 						cr->count, cr->total, total);
 			} else {
@@ -1324,6 +1358,7 @@ res_err1:
 			cr->total = total;
 			cr->count = count;
 			cr->lastid = zarg->db->get_lastdocid();
+			cr->rev = cache_rev;
 			C_LOCK_CACHE();
 			mc_put(mc, md5, cr, sizeof(struct search_result) +cr->facets_len);
 			C_UNLOCK_CACHE();
@@ -2444,9 +2479,11 @@ void task_exec(void *arg)
 			try {
 				Xapian::Database *dba = fetch_conn_database(conn, DEFAULT_DB_NAME "_a");
 				zarg.db->add_database(*dba);
+				zarg.db_rev += db_revision(dba);
 			} catch (...) {
 			}
 			zarg.db->add_database(*db);
+			zarg.db_rev += db_revision(db);
 			zarg.qp->set_database(*zarg.db);
 			zarg.eq = new Xapian::Enquire(*zarg.db);
 			zarg.db_total = zarg.db->get_doccount();

@@ -1047,7 +1047,7 @@ class XSSearch extends XSServer
 			$terms = $this->terms($query, false);
 		} else {
 			// 无结果、包含 OR、XOR、NOT/-、默认 fuzzy
-			$query = $this->_query;
+			$query = (string) $this->_query;
 			if (!$this->_lastCount || ($this->_defaultOp == XS_CMD_QUERY_OP_OR && strpos($query, ' '))
 				|| strpos($query, ' OR ') || strpos($query, ' NOT ') || strpos($query, ' XOR ')) {
 				return;

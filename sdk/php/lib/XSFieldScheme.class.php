@@ -235,6 +235,7 @@ class XSFieldMeta
 	const TYPE_STRING = 0;
 	const TYPE_NUMERIC = 1;
 	const TYPE_DATE = 2;
+	const TYPE_COUNTER = 3;
 	const TYPE_ID = 10;
 	const TYPE_TITLE = 11;
 	const TYPE_BODY = 12;
@@ -357,7 +358,7 @@ class XSFieldMeta
 	 */
 	public function isNumeric()
 	{
-		return ($this->type == self::TYPE_NUMERIC);
+		return ($this->type == self::TYPE_NUMERIC || $this->type == self::TYPE_COUNTER);
 	}
 
 	/**
@@ -456,6 +457,8 @@ class XSFieldMeta
 		$str = "[" . $this->name . "]\n";
 		if ($this->type === self::TYPE_NUMERIC) {
 			$str .= "type = numeric\n";
+		} elseif ($this->type === self::TYPE_COUNTER) {
+			$str .= "type = counter\n";
 		} elseif ($this->type === self::TYPE_DATE) {
 			$str .= "type = date\n";
 		} elseif ($this->type === self::TYPE_ID) {
@@ -509,6 +512,17 @@ class XSFieldMeta
 	}
 
 	/**
+	 * 判断当前字段是否为统计类型 (type = counter)
+	 * 统计字段是不建索引的数值字段, 其值由 {@link XSIndex::incr} / {@link XSIndex::updateFields} 维护,
+	 * 整条更新文档时默认沿用索引里的原值
+	 * @return bool 是返回 true, 不是返回 false
+	 */
+	public function isCounter()
+	{
+		return ($this->type == self::TYPE_COUNTER);
+	}
+
+	/**
 	 * 解析字段对象属性
 	 * @param array $config 原始配置属性数组
 	 */
@@ -542,6 +556,11 @@ class XSFieldMeta
 			if ($this->type == self::TYPE_ID) {
 				$this->flag |= self::FLAG_INDEX_SELF;
 			}
+		}
+		// counter: value only, never indexed
+		if ($this->type == self::TYPE_COUNTER) {
+			$this->flag &= ~ self::FLAG_INDEX_BOTH;
+			$this->tokenizer = 'none';
 		}
 		// others
 		if (isset($config['cutlen'])) {

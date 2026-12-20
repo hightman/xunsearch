@@ -1,5 +1,5 @@
 <?php
-/* Automatically generated at 2022/08/11 20:36 */
+/* Automatically generated at 2026/12/19 10:46 */
 define('XS_CMD_NONE',	0);
 define('XS_CMD_DEFAULT',	XS_CMD_NONE);
 define('XS_CMD_PROTOCOL',	20110707);
@@ -101,8 +101,12 @@ define('XS_CMD_INDEX_FLAG_WITHPOS',	0x40);
 define('XS_CMD_INDEX_FLAG_SAVEVALUE',	0x80);
 define('XS_CMD_INDEX_FLAG_CHECKSTEM',	0x80);
 define('XS_CMD_VALUE_FLAG_NUMERIC',	0x80);
+define('XS_CMD_VALUE_FLAG_INCR',	0x40);
+define('XS_CMD_VALUE_FLAG_KEEP',	0x20);
 define('XS_CMD_INDEX_REQUEST_ADD',	0);
 define('XS_CMD_INDEX_REQUEST_UPDATE',	1);
+define('XS_CMD_INDEX_REQUEST_VALUES',	2);
+define('XS_CMD_INDEX_REQUEST_FIELD',	3);
 define('XS_CMD_INDEX_SYNONYMS_ADD',	0);
 define('XS_CMD_INDEX_SYNONYMS_DEL',	1);
 define('XS_CMD_SEARCH_MISC_SYN_SCALE',	1);
@@ -174,5 +178,5 @@ define('XS_PACKAGE_BUGREPORT',	"http://www.xunsearch.com/bugs");
 define('XS_PACKAGE_NAME',	"xunsearch");
 define('XS_PACKAGE_TARNAME',	"xunsearch");
 define('XS_PACKAGE_URL',	"");
-define('XS_PACKAGE_VERSION',	"1.5.3");
+define('XS_PACKAGE_VERSION',	"1.6.0");
 /* end the cmd defination */
